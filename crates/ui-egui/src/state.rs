@@ -423,6 +423,10 @@ pub struct UiState {
     /// 일반 Edit › Copy / Cut 이 성공하면 비운다(마지막 복사가 이긴다).
     #[serde(skip)]
     pub path_component_clipboard: Option<photocraft_doc::Path>,
+    /// 여러 셰이프 레이어에서 함께 복사한 컴포넌트의 원본 레이어별 몫(레이어 id, 컴포넌트). 비어 있지
+    /// 않으면 ⌘V 가 각 원본 레이어에 제자리로 붙인다. `path_component_clipboard` 가 있을 때만 읽는다.
+    #[serde(skip)]
+    pub path_component_sources: Vec<(u64, photocraft_doc::Path)>,
     /// A live rectangle's corner radius widget being dragged (TOOL-214-12).
     #[serde(skip)]
     pub corner_radius: Option<crate::corner_radius::Drag>,
@@ -698,6 +702,7 @@ impl Default for UiState {
             stroke_editor: None,
             direct_selection: Default::default(),
             path_component_clipboard: None,
+            path_component_sources: Vec::new(),
             corner_radius: None,
             type_path_drag: None,
             type_path_geometry_cache: Default::default(),

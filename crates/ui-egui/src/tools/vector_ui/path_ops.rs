@@ -387,7 +387,8 @@ pub(crate) enum MovedPath {
 /// path, whose pixels move only on release.
 pub(crate) fn path_selection_preview(app: &PhotocraftApp, doc: &Document) -> Option<(MovedPath, Path)> {
     let d = app.drag.as_ref().filter(|d| d.tool == Tool::PathSelection && d.vector_owner_valid(app))?;
-    if app.session.active().is_none_or(|st| st.doc.id != doc.id) {
+    // 마키 드래그는 패스를 옮기지 않는다.
+    if app.session.active().is_none_or(|st| st.doc.id != doc.id) || app.ui.direct_selection.marquee.is_some() {
         return None;
     }
     let end = d.points.last().map_or(d.start, |p| [p[0], p[1]]);
@@ -425,14 +426,24 @@ pub(crate) fn path_selection_copies(app: &PhotocraftApp, doc: &Document) -> Opti
 
 pub fn path_selection_finish(app: &mut PhotocraftApp, start: [f64; 2], end: [f64; 2]) {
     let tol = 6.0 / f64::from(app.point_zoom().max(0.01));
+    // ⇧-클릭, 고른 컴포넌트 클릭: 누를 때 정한 레이어 패널 선택(여러 레이어)을 그대로 둔다.
+    let keep_layers = std::mem::take(&mut app.ui.direct_selection.keep_layers);
     let Some([dx, dy]) = path_selection_offset(start, end) else {
         app.ui.direct_selection.duplicate = false;
+        app.ui.direct_selection.marquee = None;
+        if keep_layers {
+            return;
+        }
         let Some(st) = app.session.active() else { return };
         if let Some(id) = pick_shape_at(&st.doc, start, tol) {
             let _ = app.run("layer.select", json!({"layer": id.0}));
         }
         return;
     };
+    // 빈 곳에서 시작한 드래그: 마키로 컴포넌트를 고른다(여러 셰이프 레이어에 걸쳐).
+    if crate::path_components::marquee_finish(app, start, end) {
+        return;
+    }
     if target_path(app).is_none() {
         let Some(st) = app.session.active() else { return };
         if let Some(id) = pick_shape_at(&st.doc, start, tol) {

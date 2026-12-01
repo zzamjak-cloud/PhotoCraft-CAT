@@ -47,11 +47,27 @@ pub(crate) fn selected(app: &PhotocraftApp) -> Option<(PathRef, Path, Vec<usize>
     }
     let r = sel.target.filter(|r| *r != PathRef::Pen)?;
     let (_, path) = active_paths(app).into_iter().find(|(p, _)| *p == r)?;
+    let heads = heads_of(&path, &sel.anchors);
+    (!heads.is_empty()).then_some((r, path, heads))
+}
+
+/// `anchors` 가 속한 컴포넌트의 첫 서브패스들(오름차순, 중복 없음).
+fn heads_of(path: &Path, anchors: &[[usize; 2]]) -> Vec<usize> {
     let components = path.components();
-    let mut heads: Vec<usize> = sel.anchors.iter().filter_map(|[s, _]| components.iter().find(|c| c.contains(s)).map(|c| c.start)).collect();
+    let mut heads: Vec<usize> = anchors.iter().filter_map(|[s, _]| components.iter().find(|c| c.contains(s)).map(|c| c.start)).collect();
     heads.sort_unstable();
     heads.dedup();
-    (!heads.is_empty()).then_some((r, path, heads))
+    heads
+}
+
+/// 첫 서브패스가 `heads` 인 컴포넌트들의 모든 앵커.
+fn anchors_of(path: &Path, heads: &[usize]) -> Vec<[usize; 2]> {
+    path.components()
+        .iter()
+        .filter(|c| heads.contains(&c.start))
+        .flat_map(|c| c.clone())
+        .flat_map(|s| (0..path.subpaths.get(s).map_or(0, |sp| sp.knots.len())).map(move |k| [s, k]))
+        .collect()
 }
 
 /// 컴포넌트 선택을 보여 주고 다루는 도구: Path Selection, 그리고 ⌘ 를 누르면 Path Selection 이 되는
@@ -211,29 +227,18 @@ pub(crate) fn press(app: &mut PhotocraftApp, at: [f64; 2], shift: bool) {
         (false, true) => current,
         (false, false) => vec![hit.start],
     };
-    select_components(app, r, &path, &heads);
+    if shift || was_selected {
+        // 다른 레이어에서 함께 고른 컴포넌트는 그대로 둔다(⇧ 로 더하거나 뺄 때, 고른 것을 누를 때).
+        let extras = multi::kept_extras(app, r);
+        multi::select_with(app, r, &path, &heads, extras);
+    } else {
+        select_components(app, r, &path, &heads);
+    }
 }
 
 /// `path` 에서 첫 서브패스가 `heads` 인 컴포넌트들을 선택한다(그 모든 앵커). 없으면 선택 해제.
 fn select_components(app: &mut PhotocraftApp, r: PathRef, path: &Path, heads: &[usize]) {
-    let anchors = path
-        .components()
-        .iter()
-        .filter(|c| heads.contains(&c.start))
-        .flat_map(|c| c.clone())
-        .flat_map(|s| (0..path.subpaths.get(s).map_or(0, |sp| sp.knots.len())).map(move |k| [s, k]))
-        .collect::<Vec<_>>();
-    app.ui.direct_selection = if anchors.is_empty() {
-        DirectSelection::default()
-    } else {
-        DirectSelection {
-            target: Some(r),
-            anchors,
-            owner: crate::direct_select::Owner::current(app),
-            signature: Some(selection_signature(path)),
-            ..Default::default()
-        }
-    };
+    multi::select_with(app, r, path, heads, Vec::new());
 }
 
 /// ⌥ 를 누르고 시작한 Path Selection 드래그인가: 놓으면 옮기지 않고 사본을 만든다.
@@ -261,6 +266,9 @@ fn add_and_select(app: &mut PhotocraftApp, r: PathRef, before: usize, command: &
 pub(crate) fn duplicate_selected(app: &mut PhotocraftApp, d: [f64; 2]) -> Option<Result<(), String>> {
     if !duplicating(app) {
         return None;
+    }
+    if let Some(entries) = multi::multi(app) {
+        return Some(multi::duplicate(app, &entries, d));
     }
     let (r, path, heads) = selected_on_target(app)?;
     let mut params = r.params(app);
@@ -291,6 +299,13 @@ pub(crate) fn duplicate_preview(app: &PhotocraftApp, d: [f64; 2]) -> Option<Path
     if !duplicating(app) {
         return None;
     }
+    if let Some(entries) = multi::multi(app) {
+        let mut all = Path::new(Vec::new());
+        for (_, path, heads) in &entries {
+            all.subpaths.extend(selected_subpaths(path, heads).subpaths);
+        }
+        return Some(all.transform(&photocraft_geom::Affine::translate(d[0], d[1])));
+    }
     let (_, path, heads) = selected_on_target(app)?;
     Some(selected_subpaths(&path, &heads).transform(&photocraft_geom::Affine::translate(d[0], d[1])))
 }
@@ -298,6 +313,9 @@ pub(crate) fn duplicate_preview(app: &PhotocraftApp, d: [f64; 2]) -> Option<Path
 /// ⌫/Delete: 선택한 컴포넌트를 지우고 선택을 해제한다(한 단계). 모든 컴포넌트가 선택됐으면
 /// `None`: 기존 경로(Work Path 삭제, 레이어 삭제)가 처리한다.
 pub(crate) fn delete_selected(app: &mut PhotocraftApp) -> Option<Result<(), String>> {
+    if let Some(entries) = multi::multi(app) {
+        return Some(multi::delete(app, &entries));
+    }
     let (r, path, heads) = selected_on_target(app)?;
     if heads.len() >= path.components().len() {
         return None;
@@ -313,10 +331,16 @@ pub(crate) fn delete_selected(app: &mut PhotocraftApp) -> Option<Result<(), Stri
 
 /// ⌘C: 선택한 컴포넌트를 앱 안의 컴포넌트 클립보드에 담는다. 선택이 없으면 false(일반 복사).
 pub(crate) fn copy_selected(app: &mut PhotocraftApp) -> bool {
+    if let Some(entries) = multi::multi(app) {
+        let _ = app.import_os_clipboard();
+        multi::copy(app, &entries);
+        return true;
+    }
     let Some((_, path, heads)) = selected_on_target(app) else { return false };
     // 이 복사 전의 OS 클립보드 변화는 먼저 반영해, 붙여넣을 때 "그 뒤의 외부 복사"만 알아본다.
     let _ = app.import_os_clipboard();
     app.ui.path_component_clipboard = Some(selected_subpaths(&path, &heads));
+    app.ui.path_component_sources.clear();
     true
 }
 
@@ -327,6 +351,9 @@ pub(crate) fn paste(app: &mut PhotocraftApp) -> Option<Result<(), String>> {
     if app.ui.path_component_clipboard.is_some() && matches!(app.import_os_clipboard(), Ok(true)) {
         app.ui.path_component_clipboard = None;
         return None;
+    }
+    if multi::paste_ready(app) {
+        return multi::paste(app);
     }
     let (r, before, clip) = paste_target(app)?;
     let mut params = r.params(app);
@@ -355,6 +382,9 @@ fn via_copy_target(app: &PhotocraftApp) -> Option<(u64, Vec<usize>)> {
 /// ⌘J(Layer Via Copy): 선택한 컴포넌트만 담은 새 셰이프 레이어를 원본 위에 만들고(한 단계), 새
 /// 레이어의 컴포넌트를 모두 선택한다. 셰이프 레이어의 컴포넌트 선택이 없으면 `None`(일반 ⌘J).
 pub(crate) fn components_to_new_layer(app: &mut PhotocraftApp) -> Option<Result<(), String>> {
+    if let Some(entries) = multi::via_copy_entries(app) {
+        return Some(multi::to_new_layers(app, &entries));
+    }
     let (id, heads) = via_copy_target(app)?;
     if let Err(e) = app.run("path.componentsToNewLayer", json!({"layer": id, "components": heads})) {
         return Some(Err(e));
@@ -396,20 +426,20 @@ pub fn handle_edit_keys(app: &mut PhotocraftApp, ctx: &egui::Context, focus: cra
     let shortcut = |app: &PhotocraftApp, id: &str| {
         crate::shortcuts::effective_shortcut(app, id, crate::shortcuts::default_shortcut(id).as_deref()).and_then(|k| crate::shortcuts::parse(&k))
     };
-    if selected_on_target(app).is_some()
+    if (selected_on_target(app).is_some() || multi::multi(app).is_some())
         && shortcut(app, "edit.copy").is_some_and(|sc| crate::shortcuts::consume(ctx, &sc))
     {
         copy_selected(app);
         return true;
     }
-    if via_copy_target(app).is_some()
+    if (via_copy_target(app).is_some() || multi::via_copy_entries(app).is_some())
         && shortcut(app, "layer.new.layerViaCopy").is_some_and(|sc| crate::shortcuts::consume(ctx, &sc))
         && let Some(result) = components_to_new_layer(app)
     {
         report(app, result);
         return true;
     }
-    if paste_target(app).is_some()
+    if (paste_target(app).is_some() || multi::paste_ready(app))
         && shortcut(app, "edit.paste").is_some_and(|sc| crate::shortcuts::consume(ctx, &sc))
     {
         let result = paste(app).unwrap_or_else(|| crate::menus::invoke(app, ctx, "edit.paste", json!({})).map(|_| ()));
@@ -430,6 +460,11 @@ fn report(app: &mut PhotocraftApp, result: Result<(), String>) {
 /// components, one History step. `None` with none or all of them selected: the whole path moves
 /// instead, which keeps a live rectangle or ellipse live.
 pub(crate) fn move_selected(app: &mut PhotocraftApp, d: [f64; 2]) -> Option<Result<(), String>> {
+    if !duplicating(app)
+        && let Some(entries) = multi::multi(app)
+    {
+        return Some(multi::move_all(app, &entries, d));
+    }
     let (r, _) = moving_selected(app)?;
     let mut params = r.params(app);
     params["anchors"] = json!(app.ui.direct_selection.anchors);
@@ -470,6 +505,7 @@ fn has_keys(tool: Tool) -> bool {
 /// with the Path Operations menu is active, as in Photoshop. `+` is ⇧= on many layouts and the
 /// keypad's key on all, so ⇧ is allowed; with these tools ⇧+ / ⇧− step no blend mode.
 pub fn handle_keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    multi::prune(app);
     if !has_keys(app.ui.tool) {
         return;
     }
@@ -498,5 +534,11 @@ pub fn handle_keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
 }
 
+mod multi;
+pub(crate) use multi::{arrow_keys, entries, marquee_finish, marquee_rect, press_at};
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod multi_layer_tests;

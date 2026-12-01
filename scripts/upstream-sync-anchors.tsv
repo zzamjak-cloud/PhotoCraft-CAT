@@ -39,3 +39,11 @@ crates/engine/src/cmd/path_edit_cmds.rs	componentsToNewLayer	⌘J 컴포넌트�
 crates/engine/src/cmd/path_edit_cmds.rs	"path.deleteAnchors"	Direct Selection 선택 앵커 삭제(⌫/Delete)
 crates/ui-egui/src/tools/direct_select.rs	fn delete_anchors_params	셰이프 도구 ⌘ 선택 앵커도 ⌫ 로 앵커만 삭제
 crates/ui-egui/src/tools/shape_options.rs	fn keep_paint_default	옵션바 칠·선 편집은 선택 셰이프에만(기본값 불변)
+crates/engine/src/cmd/path_edit_cmds.rs	fn component_targets	path 컴포넌트 명령 targets: 여러 셰이프 레이어를 한 단계로
+crates/engine/src/cmd/path_edit_cmds.rs	fn remove_shape_layer	deleteComponents deleteEmptyLayers: 모든 컴포넌트를 지운 셰이프 레이어는 레이어째
+crates/ui-egui/src/tools/path_components/multi.rs	pub\(crate\) fn press_at	Path Selection 여러 셰이프 레이어 컴포넌트 선택(⇧-클릭)
+crates/ui-egui/src/tools/path_components/multi.rs	pub\(crate\) fn marquee_finish	Path Selection 마키로 레이어에 걸쳐 컴포넌트 선택
+crates/ui-egui/src/tools/path_components/multi.rs	pub\(crate\) fn arrow_keys	Path Selection 방향키로 고른 컴포넌트 이동
+crates/ui-egui/src/tools/direct_select.rs	extra_signatures	다른 레이어 컴포넌트 선택의 서명
+crates/ui-egui/src/state.rs	path_component_sources	여러 레이어 컴포넌트 복사의 원본 레이어별 몫
+crates/ui-egui/src/canvas/tool_input.rs	path_components::press_at	Path Selection 누르기를 path_components 로

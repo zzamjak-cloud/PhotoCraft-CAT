@@ -143,15 +143,23 @@ fn draw_selected_components<'a>(
     accent: Color32,
     moved: &dyn Fn(MovedPath) -> Option<&'a Path>,
 ) {
-    let Some((r, path, _)) = crate::path_components::selected(app) else { return };
-    let path = match r {
-        crate::direct_select::PathRef::Work => moved(MovedPath::Work),
-        crate::direct_select::PathRef::Saved(_) => moved(MovedPath::Saved),
-        _ => None,
+    // 여러 셰이프 레이어에 걸친 선택도 레이어마다(`path_components::entries`).
+    for (r, path, heads) in crate::path_components::entries(app) {
+        let path = match r {
+            crate::direct_select::PathRef::Work => moved(MovedPath::Work),
+            crate::direct_select::PathRef::Saved(_) => moved(MovedPath::Saved),
+            _ => None,
+        }
+        .unwrap_or(&path);
+        let components = path.components();
+        for k in components.into_iter().filter(|c| heads.contains(&c.start)).filter_map(|c| path.subpaths.get(c)).flatten().flat_map(|sp| &sp.knots) {
+            draw_anchor(painter, to_scr([k.anchor.x, k.anchor.y]), true, accent);
+        }
     }
-    .unwrap_or(&path);
-    for k in app.ui.direct_selection.anchors.iter().filter_map(|[s, k]| path.subpaths.get(*s).and_then(|sp| sp.knots.get(*k))) {
-        draw_anchor(painter, to_scr([k.anchor.x, k.anchor.y]), true, accent);
+    // Path Selection 마키(빈 곳에서 시작한 드래그).
+    if let Some((start, end)) = crate::path_components::marquee_rect(app) {
+        let pts = [start, [end[0], start[1]], end, [start[0], end[1]]].map(to_scr);
+        crate::tool_feedback::draw_ants(painter, &pts, true);
     }
 }
 

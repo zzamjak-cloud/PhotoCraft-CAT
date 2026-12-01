@@ -107,6 +107,17 @@ pub struct DirectSelection {
     /// 주 대상이고, 드래그·화살표는 이것까지 한 단계로 옮긴다(Photoshop).
     #[serde(skip)]
     pub(crate) extra: Vec<(PathRef, Vec<[usize; 2]>)>,
+    /// Path Selection 이 여러 셰이프 레이어에서 컴포넌트를 골랐을 때 `extra` 각 패스의 서명
+    /// (`signature` 와 같은 구실: 그 레이어가 바뀌거나 지워지면 그 몫만 빠진다, `path_components::multi`).
+    #[serde(skip)]
+    pub(crate) extra_signatures: Vec<(PathRef, crate::path_components::SelectionSignature)>,
+    /// Path Selection 을 컴포넌트·셰이프가 없는 곳에서 눌렀다: 이 드래그는 마키로 컴포넌트를 고른다
+    /// (값은 ⇧ 로 더하는지).
+    #[serde(skip)]
+    pub(crate) marquee: Option<bool>,
+    /// Path Selection 을 ⇧ 로, 또는 이미 고른 컴포넌트 위에서 눌렀다: 놓을 때 레이어 패널 선택을 바꾸지 않는다.
+    #[serde(skip)]
+    pub(crate) keep_layers: bool,
 }
 
 /// The cached structural check for one document revision. Type Paths are generated only when

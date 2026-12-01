@@ -122,9 +122,15 @@ fn in_targets(s: &mut Session, cmd: &str, targets: &[Value], run: impl Fn(&mut S
         return Err(bad(cmd, "`targets` must list {name?, layer?, typePath?, anchors}"));
     }
     let parsed = targets.iter().map(|t| anchor_list(cmd, t).map(|a| (t, a))).collect::<Result<Vec<_>>>()?;
+    each_target(s, parsed, run)
+}
+
+/// [`in_targets`] 의 본체: 미리 읽어 둔 대상마다 `run` 을 실행하고 History 단계를 하나로 합친다.
+/// 실패하면 앞서 고친 것까지 되돌린다. 결과는 `{targets:[각 대상의 결과]}`.
+fn each_target<T>(s: &mut Session, parsed: Vec<(&Value, T)>, run: impl Fn(&mut Session, &Value, T) -> Result<Value>) -> Result<Value> {
     let mut out = Vec::with_capacity(parsed.len());
-    for (i, (t, anchors)) in parsed.into_iter().enumerate() {
-        match run(s, t, anchors) {
+    for (i, (t, item)) in parsed.into_iter().enumerate() {
+        match run(s, t, item) {
             Ok(r) => {
                 if i > 0
                     && let Some(st) = s.active_mut()
@@ -142,6 +148,16 @@ fn in_targets(s: &mut Session, cmd: &str, targets: &[Value], run: impl Fn(&mut S
         }
     }
     Ok(json!({ "targets": out }))
+}
+
+/// 컴포넌트 명령의 `targets`(여러 셰이프 레이어 등을 한 단계로): 없으면 `None`. `coalesce` 와는 함께 쓸 수 없다.
+fn component_targets<'a>(cmd: &str, p: &'a Value) -> Result<Option<&'a [Value]>> {
+    let Some(targets) = p.get("targets") else { return Ok(None) };
+    if p.get("coalesce").is_some_and(|c| !c.is_null()) {
+        return Err(bad(cmd, "`targets` cannot be combined with `coalesce`"));
+    }
+    let targets = targets.as_array().filter(|t| !t.is_empty()).ok_or_else(|| bad(cmd, "`targets` must list {name?, layer?, components}"))?;
+    Ok(Some(targets.as_slice()))
 }
 
 fn move_anchors_in_targets(s: &mut Session, p: &Value, targets: &[Value]) -> Result<Value> {
@@ -389,13 +405,23 @@ fn with_heads(mut r: Value, heads: Vec<usize>) -> Value {
 }
 
 /// Path Selection 의 ⌥ 드래그: 선택한 컴포넌트의 사본을 `move` 만큼 옮겨 패스 끝에 붙인다(한 단계).
+/// `targets` 면 대상마다 그 `components` 를 같은 만큼(한 단계).
 fn duplicate_components(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.duplicateComponents";
-    let indices = component_indices(CMD, p)?;
     let d = move_or_zero(CMD, p)?;
+    if let Some(targets) = component_targets(CMD, p)? {
+        let parsed = targets.iter().map(|t| component_indices(CMD, t).map(|c| (t, c))).collect::<Result<Vec<_>>>()?;
+        return each_target(s, parsed, |s, t, indices| duplicate_in(s, t, &indices, d));
+    }
+    let indices = component_indices(CMD, p)?;
+    duplicate_in(s, p, &indices, d)
+}
+
+fn duplicate_in(s: &mut Session, p: &Value, indices: &[usize], d: [f64; 2]) -> Result<Value> {
+    const CMD: &str = "path.duplicateComponents";
     let mut heads = Vec::new();
     let r = edit_path(s, CMD, p, "Duplicate Path", |path| {
-        let copies = component_ranges(path, &indices)?
+        let copies = component_ranges(path, indices)?
             .into_iter()
             .map(|c| (path.effective_op(c.start), path.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default()))
             .collect();
@@ -405,17 +431,33 @@ fn duplicate_components(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(with_heads(r, heads))
 }
 
+type Copies = Vec<(PathOp, Vec<photocraft_doc::vector::Subpath>)>;
+
+/// 붙여넣을 컴포넌트(`path`, 압축 JSON): 각 컴포넌트의 연산과 서브패스.
+fn pasted_copies(cmd: &str, p: &Value) -> Result<Copies> {
+    let src = crate::vector_cmds::parse_path(p.get("path").ok_or_else(|| bad(cmd, "missing `path`"))?).map_err(|e| bad(cmd, e))?;
+    if src.subpaths.is_empty() || src.subpaths.iter().any(|sp| sp.knots.is_empty() || sp.knots.iter().any(|k| !finite([k.anchor.x, k.anchor.y]))) {
+        return Err(bad(cmd, "`path` must have subpaths with finite anchors"));
+    }
+    Ok(src.components().into_iter().map(|c| (src.effective_op(c.start), src.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default())).collect())
+}
+
 /// 복사해 둔 컴포넌트(`path`, 압축 JSON)를 대상 패스 끝에 붙인다(제자리 붙여넣기, 한 단계).
+/// `targets` 면 대상마다 그 `path` 를(한 단계).
 fn paste_components(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.pasteComponents";
-    let src = crate::vector_cmds::parse_path(p.get("path").ok_or_else(|| bad(CMD, "missing `path`"))?).map_err(|e| bad(CMD, e))?;
-    if src.subpaths.is_empty() || src.subpaths.iter().any(|sp| sp.knots.is_empty() || sp.knots.iter().any(|k| !finite([k.anchor.x, k.anchor.y]))) {
-        return Err(bad(CMD, "`path` must have subpaths with finite anchors"));
-    }
     let d = move_or_zero(CMD, p)?;
-    let copies = src.components().into_iter().map(|c| (src.effective_op(c.start), src.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default())).collect();
+    if let Some(targets) = component_targets(CMD, p)? {
+        let parsed = targets.iter().map(|t| pasted_copies(CMD, t).map(|c| (t, c))).collect::<Result<Vec<_>>>()?;
+        return each_target(s, parsed, |s, t, copies| paste_in(s, t, copies, d));
+    }
+    let copies = pasted_copies(CMD, p)?;
+    paste_in(s, p, copies, d)
+}
+
+fn paste_in(s: &mut Session, p: &Value, copies: Copies, d: [f64; 2]) -> Result<Value> {
     let mut heads = Vec::new();
-    let r = edit_path(s, CMD, p, "Paste", |path| {
+    let r = edit_path(s, "path.pasteComponents", p, "Paste", |path| {
         heads = append_components(path, copies, d);
         Ok(())
     })?;
@@ -424,13 +466,37 @@ fn paste_components(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Path Selection 의 Delete: 선택한 컴포넌트를 지운다(한 단계). 모두 지우는 것은 `path.deleteAnchor`
 /// 와 같은 규칙: 저장된 패스만 비울 수 있고 Work Path·셰이프·벡터 마스크·Type Path 는 거부한다
-/// (셰이프 레이어 전체 삭제는 레이어 삭제의 몫).
+/// (셰이프 레이어 전체 삭제는 레이어 삭제의 몫). 단 `deleteEmptyLayers` 면 모든 컴포넌트를 지우게 되는
+/// 셰이프 레이어는 레이어째 지운다(Photoshop). `targets` 면 대상마다(한 단계, 레이어 삭제는 맨 뒤에).
 fn delete_components(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.deleteComponents";
+    let drop_layers = p.get("deleteEmptyLayers").and_then(Value::as_bool).unwrap_or(false);
+    if let Some(targets) = component_targets(CMD, p)? {
+        let mut parsed = Vec::with_capacity(targets.len());
+        for t in targets {
+            let indices = component_indices(CMD, t)?;
+            let whole = if drop_layers { emptied_shape_layer(s, t, &indices)? } else { None };
+            parsed.push((t, (indices, whole)));
+        }
+        // 레이어를 지우는 대상은 컴포넌트를 지우는 대상 뒤에.
+        parsed.sort_by_key(|(_, (_, whole))| whole.is_some());
+        return each_target(s, parsed, |s, t, (indices, whole)| match whole {
+            Some(id) => remove_shape_layer(s, id),
+            None => delete_in(s, t, &indices),
+        });
+    }
     let indices = component_indices(CMD, p)?;
+    match if drop_layers { emptied_shape_layer(s, p, &indices)? } else { None } {
+        Some(id) => remove_shape_layer(s, id),
+        None => delete_in(s, p, &indices),
+    }
+}
+
+fn delete_in(s: &mut Session, p: &Value, indices: &[usize]) -> Result<Value> {
+    const CMD: &str = "path.deleteComponents";
     let saved = p.get("name").and_then(Value::as_str).is_some_and(|n| n != "layer" && !crate::vector_cmds::is_work(Some(n)));
     edit_path(s, CMD, p, "Delete Path", |path| {
-        let ranges = component_ranges(path, &indices)?;
+        let ranges = component_ranges(path, indices)?;
         let removed: usize = ranges.iter().map(ExactSizeIterator::len).sum();
         if removed >= path.subpaths.len() && !saved {
             return Err("deleting every component would leave the path empty".into());
@@ -442,17 +508,62 @@ fn delete_components(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// `p` 가 셰이프 레이어의 패스이고 `indices` 가 그 모든 컴포넌트를 담으면 그 레이어.
+fn emptied_shape_layer(s: &Session, p: &Value, indices: &[usize]) -> Result<Option<photocraft_doc::LayerId>> {
+    if p.get("name").and_then(Value::as_str) != Some("layer") {
+        return Ok(None);
+    }
+    let id = layer_id(s, p)?;
+    let Some(LayerContent::Shape(sh)) = s.active().and_then(|d| d.doc.layer(id)).map(|l| &l.content) else { return Ok(None) };
+    let ranges = component_ranges(&sh.path, indices).map_err(|e| bad("path.deleteComponents", e))?;
+    let removed: usize = ranges.iter().map(ExactSizeIterator::len).sum();
+    Ok((removed >= sh.path.subpaths.len()).then_some(id))
+}
+
+/// 셰이프 레이어를 지운다(`layer.delete` 와 같은 규칙: 클리핑 정리, 마지막 레이어는 남기고, 활성은 이웃으로).
+fn remove_shape_layer(s: &mut Session, id: photocraft_doc::LayerId) -> Result<Value> {
+    s.edit("Delete Path", |doc, active| {
+        let neighbours = crate::layer_multi_cmds::deletion_neighbours(doc, id);
+        let before = crate::clip_group::Before::read(doc, &[id]);
+        doc.remove(id).ok_or(crate::EngineError::NoLayer(id))?;
+        crate::clip_group::settle(doc, &[], &before, false);
+        if doc.layers.is_empty() {
+            return Err(crate::EngineError::Other("a document must keep at least one layer".into()));
+        }
+        if active.is_some_and(|current| doc.layer(current).is_none()) {
+            *active = neighbours.into_iter().find(|candidate| doc.layer(*candidate).is_some());
+        }
+        Ok(json!({"layer": id.0, "deleted": true}))
+    })
+}
+
 /// Path Selection 으로 컴포넌트를 고른 셰이프 레이어의 ⌘J(Layer Via Copy): 그 컴포넌트만 담은
 /// 새 셰이프 레이어를 원본 바로 위에 만들고 활성화한다(칠·획·효과는 원본 그대로, 원본은 불변,
-/// 한 단계). 셰이프 레이어만 받는다.
+/// 한 단계). 셰이프 레이어만 받는다. `targets` 면 대상 레이어마다 하나씩(한 단계), 새 레이어들을
+/// 모두 선택하고 첫 대상의 사본을 활성으로.
 fn components_to_new_layer(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.componentsToNewLayer";
+    if let Some(targets) = component_targets(CMD, p)? {
+        let parsed = targets.iter().map(|t| component_indices(CMD, t).map(|c| (t, c))).collect::<Result<Vec<_>>>()?;
+        let r = each_target(s, parsed, |s, t, indices| to_new_layer(s, t, &indices))?;
+        let ids: Vec<photocraft_doc::LayerId> =
+            r["targets"].as_array().map(|a| a.iter().filter_map(|t| t["layer"].as_u64()).map(photocraft_doc::LayerId).collect()).unwrap_or_default();
+        if let Some(first) = ids.first().copied() {
+            s.restore_layer_selection(Some(first), &ids, Some(first))?;
+        }
+        return Ok(r);
+    }
     let indices = component_indices(CMD, p)?;
+    to_new_layer(s, p, &indices)
+}
+
+fn to_new_layer(s: &mut Session, p: &Value, indices: &[usize]) -> Result<Value> {
+    const CMD: &str = "path.componentsToNewLayer";
     let id = layer_id(s, p)?;
     let nid = s.edit("Layer Via Copy", |doc, active| {
         let src = doc.layer(id).ok_or(crate::EngineError::NoLayer(id))?;
         let LayerContent::Shape(sh) = &src.content else { return Err(bad(CMD, format!("layer {} is not a shape layer", id.0))) };
-        let ranges = component_ranges(&sh.path, &indices).map_err(|e| bad(CMD, e))?;
+        let ranges = component_ranges(&sh.path, indices).map_err(|e| bad(CMD, e))?;
         let copies = ranges.into_iter().map(|c| (sh.path.effective_op(c.start), sh.path.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default())).collect();
         let mut dup = src.duplicate();
         dup.name = doc.copy_name(&src.name);
@@ -538,19 +649,19 @@ pub fn specs() -> Vec<CommandSpec> {
         spec(
             "path.duplicateComponents",
             "Duplicate Path",
-            r#""components":[i,…] (subpath indices; the shape components holding them are copied),"move":[dx,dy]=[0,0] (Path Selection's ⌥-drag: the copies are appended, moved by this offset, each keeping the operation it draws with) (the result also has components:[first subpath of each copy])"#.into(),
+            r#""components":[i,…] (subpath indices; the shape components holding them are copied),"move":[dx,dy]=[0,0] (Path Selection's ⌥-drag: the copies are appended, moved by this offset, each keeping the operation it draws with),"targets":[{"name"?,"layer"?,"components":[i,…]},…]? (several paths at once, e.g. the shape layers selected together: one History step, all or nothing; replaces the top-level target and components) (the result also has components:[first subpath of each copy]; with targets {targets:[…]})"#.into(),
             duplicate_components,
         ),
         spec(
             "path.pasteComponents",
             "Paste",
-            r#""path":{subpaths:[…]} (compact form; its components are appended, moved by "move", each keeping the operation it draws with),"move":[dx,dy]=[0,0] (Path Selection's ⌘V of copied path components) (the result also has components:[first subpath of each pasted component])"#.into(),
+            r#""path":{subpaths:[…]} (compact form; its components are appended, moved by "move", each keeping the operation it draws with),"move":[dx,dy]=[0,0] (Path Selection's ⌘V of copied path components),"targets":[{"name"?,"layer"?,"path":{subpaths:[…]}},…]? (each path pasted into its own target, one History step, all or nothing) (the result also has components:[first subpath of each pasted component]; with targets {targets:[…]})"#.into(),
             paste_components,
         ),
         spec(
             "path.deleteComponents",
             "Delete Path",
-            r#""components":[i,…] (subpath indices; the shape components holding them are removed; removing every component empties a saved path and is refused elsewhere) (Path Selection's ⌫/Delete)"#.into(),
+            r#""components":[i,…] (subpath indices; the shape components holding them are removed; removing every component empties a saved path and is refused elsewhere),"deleteEmptyLayers":bool=false (a shape layer losing every component is deleted as a layer instead, in the same step),"targets":[{"name"?,"layer"?,"components":[i,…]},…]? (several paths at once, e.g. the shape layers selected together: one History step, all or nothing; replaces the top-level target and components) (Path Selection's ⌫/Delete)"#.into(),
             delete_components,
         ),
         CommandSpec {
@@ -558,7 +669,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Layer Via Copy",
             menu: &[],
             shortcut: None,
-            params: r#"{"layer":id? (a shape layer; default the active layer),"components":[i,…] (subpath indices; the shape components holding them)} → {layer} (Path Selection's ⌘J: a new shape layer right above with only these components, the same fill, stroke and effects, made active; the source is unchanged)"#,
+            params: r#"{"layer":id? (a shape layer; default the active layer),"components":[i,…] (subpath indices; the shape components holding them)} → {layer} (Path Selection's ⌘J: a new shape layer right above with only these components, the same fill, stroke and effects, made active; the source is unchanged),"targets":[{"layer":id,"components":[i,…]},…]? (one new layer above each source, one History step; the new layers become the selected layers, the first one active) → {targets:[{layer},…]}"#,
             enabled: has_doc,
             run: components_to_new_layer,
             journal: true,
@@ -1200,6 +1311,51 @@ mod tests {
         s.execute("path.set", json!({"path": square()})).unwrap();
         let bg = s.active().unwrap().doc.layers[0].id.0;
         assert!(s.execute("path.componentsToNewLayer", json!({"layer": bg, "components": [0]})).is_err());
+    }
+    /// `targets`: 컴포넌트 복제·붙여넣기·삭제·⌘J 를 여러 셰이프 레이어에 한 단계로, 실패하면 모두 되돌린다.
+    #[test]
+    fn component_commands_take_several_targets_in_one_step() {
+        let mut s = session();
+        let a = two_component_shape(&mut s);
+        let b = two_component_shape(&mut s);
+        let (pa, pb) = (shape_path(&s, a), shape_path(&s, b));
+        let len = |s: &Session| s.active().unwrap().history.entries().len();
+        let steps = len(&s);
+        let t = |id: u64, c: &[usize]| json!({"name": "layer", "layer": id, "components": c});
+        let r = s.execute("path.duplicateComponents", json!({"targets": [t(a, &[0]), t(b, &[1])], "move": [3, 4]})).unwrap();
+        assert_eq!(r["targets"][1]["components"], json!([3]));
+        assert_eq!((shape_path(&s, a).subpaths.len(), shape_path(&s, b).subpaths.len(), len(&s)), (4, 5, steps + 1));
+        assert!(s.undo());
+        assert_eq!((shape_path(&s, a), shape_path(&s, b)), (pa.clone(), pb.clone()));
+        // 하나라도 실패하면 아무것도 바뀌지 않는다.
+        assert!(s.execute("path.duplicateComponents", json!({"targets": [t(a, &[0]), t(b, &[9])]})).is_err());
+        assert_eq!((shape_path(&s, a), len(&s)), (pa.clone(), steps));
+        assert!(s.execute("path.duplicateComponents", json!({"targets": [t(a, &[0])], "coalesce": "x"})).is_err());
+
+        let clip = json!({"subpaths": [{"closed": true, "knots": [[0, 0], [5, 0], [5, 5]]}]});
+        s.execute("path.pasteComponents", json!({"targets": [{"name": "layer", "layer": a, "path": clip}, {"name": "layer", "layer": b, "path": clip}]})).unwrap();
+        assert_eq!((shape_path(&s, a).subpaths.len(), shape_path(&s, b).subpaths.len(), len(&s)), (4, 4, steps + 1));
+        assert!(s.undo());
+
+        // 모든 컴포넌트를 지우는 레이어는 deleteEmptyLayers 로 레이어째 지운다(한 단계).
+        let n = s.active().unwrap().doc.layers.len();
+        s.execute("path.deleteComponents", json!({"targets": [t(a, &[0, 1]), t(b, &[1])], "deleteEmptyLayers": true})).unwrap();
+        let st = s.active().unwrap();
+        assert!(st.doc.layer(LayerId(a)).is_none());
+        assert_eq!((st.doc.layers.len(), shape_path(&s, b).subpaths.len(), len(&s)), (n - 1, 1, steps + 1));
+        assert!(s.undo());
+        assert_eq!((shape_path(&s, a), shape_path(&s, b)), (pa.clone(), pb.clone()));
+        assert!(s.execute("path.deleteComponents", json!({"targets": [t(a, &[0, 1]), t(b, &[1])]})).is_err(), "without the flag a shape is not emptied");
+        assert_eq!((shape_path(&s, b), len(&s)), (pb.clone(), steps));
+
+        let r = s.execute("path.componentsToNewLayer", json!({"targets": [{"layer": a, "components": [0]}, {"layer": b, "components": [1]}]})).unwrap();
+        let ids: Vec<LayerId> = r["targets"].as_array().unwrap().iter().map(|t| LayerId(t["layer"].as_u64().unwrap())).collect();
+        let st = s.active().unwrap();
+        assert_eq!((st.doc.layers.len(), st.active_layer, len(&s)), (n + 2, Some(ids[0]), steps + 1));
+        assert_eq!(st.selected_layers(), ids, "the new layers are selected");
+        assert_eq!(shape_path(&s, ids[1].0).subpaths.len(), 2);
+        assert!(s.undo());
+        assert_eq!(s.active().unwrap().doc.layers.len(), n);
     }
 }
 

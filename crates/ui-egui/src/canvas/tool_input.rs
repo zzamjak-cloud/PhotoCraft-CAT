@@ -597,18 +597,9 @@ pub(super) fn tool_event_with_view(app: &mut PhotocraftApp, ev: ToolEvent, mods:
                 return;
             }
             match tool {
-                Tool::PathSelection => {
-                    let tol = 6.0 / f64::from(app.point_zoom().max(0.01));
-                    if let Some(st) = app.session.active()
-                        && let Some(id) = crate::vector_ui::pick_shape_at(&st.doc, [x, y], tol)
-                    {
-                        let _ = app.run("layer.select", json!({"layer": id.0}));
-                    }
-                    // The component pressed is selected, so the drag moves it (and the others selected).
-                    crate::path_components::press(app, [x, y], mods.shift);
-                    // ⌥: 놓을 때 옮기지 않고 사본을 만든다(누른 컴포넌트가 선택된 뒤).
-                    app.ui.direct_selection.duplicate = mods.alt;
-                }
+                // The component pressed is selected, so the drag moves it (and the others selected,
+                // on every layer); ⇧ adds another layer's, empty canvas starts a marquee.
+                Tool::PathSelection => crate::path_components::press_at(app, [x, y], mods),
                 Tool::Pen => {
                     if !(mods.alt && crate::vector_ui::pen_grab_handle(app, x, y)) {
                         crate::vector_ui::pen_down(app, x, y, mods.shift);

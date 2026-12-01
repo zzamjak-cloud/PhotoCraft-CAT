@@ -66,6 +66,9 @@ fn key(app: &mut PhotocraftApp, ctx: &egui::Context, key: Key, modifiers: egui::
 
 /// A body and an inner square drawn with Combine Shapes: the inner one is selected with Path
 /// Selection and turned into a hole with the menu's Subtract Front Shape, one History step.
+/// 테스트용 OS 클립보드 이미지(너비, 높이, RGBA).
+type OsImage = std::sync::Arc<std::sync::Mutex<Option<(u32, u32, Vec<u8>)>>>;
+
 #[test]
 fn a_selected_component_takes_the_picked_operation() {
     let mut app = app();
@@ -814,8 +817,8 @@ fn anchors_picked_with_direct_selection_are_not_a_component_selection() {
 /// 컴포넌트 ⌘C 뒤 다른 앱에서 새 이미지를 복사하면 ⌘V 는 낡은 컴포넌트 클립보드가 아니라 그쪽을 붙인다.
 #[test]
 fn a_newer_os_clipboard_beats_the_component_clipboard() {
-    use std::sync::{Arc, Mutex};
-    let os: Arc<Mutex<Option<(u32, u32, Vec<u8>)>>> = Arc::default();
+    use std::sync::Arc;
+    let os: OsImage = Arc::default();
     let reader = os.clone();
     let services = crate::Services { clipboard_get_image: Some(Box::new(move || Ok(reader.lock().unwrap().clone()))), ..Default::default() };
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
