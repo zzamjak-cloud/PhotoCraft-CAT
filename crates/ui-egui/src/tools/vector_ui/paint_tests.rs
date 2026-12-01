@@ -168,6 +168,7 @@ fn zero_width_style_can_be_inspected_removed_or_reenabled_explicitly() {
         assert_eq!(stroke.width, 3.0, "a deliberate style choice enables the dormant stroke");
         assert_eq!(stroke.paint, paint);
         assert_eq!(stroke.dashes, [0.0, 2.0]);
+        assert!(h.state().ui.tool_options.shape_stroke.dashes.is_empty(), "the selected shape's style does not become the next shape's");
     }
 }
 
@@ -610,11 +611,59 @@ fn options_bar_fill_swatch_recolours_the_shape_just_drawn() {
     h.run_steps(2);
     let edited = shape(h.state()).clone();
     assert_ne!(edited.fill, original.fill, "the Fill swatch recoloured the shape");
-    assert_eq!(edited.fill.as_ref().and_then(color_of), Some(h.state().session.tools.foreground), "and the next shape's fill");
+    assert_eq!(edited.fill.as_ref().and_then(color_of), Some([0.2, 0.4, 0.6, 1.0]));
+    assert_eq!(h.state().session.tools.foreground, [1.0, 0.0, 0.0, 1.0], "the next shape's fill colour is unchanged");
     assert_eq!(edited.stroke, original.stroke, "the stroke is untouched");
     assert_eq!(h.state().session.active().unwrap().history.past_len(), history + 1);
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(shape(h.state()).fill, original.fill);
+}
+
+/// 선택한 셰이프를 옵션바에서 고치면 그 셰이프만 바뀌고, 선택이 없을 때만 다음 셰이프 기본값이 바뀐다.
+#[test]
+fn options_bar_edits_change_defaults_only_without_a_selected_shape() {
+    let mut app = app("rgb", 8);
+    app.run("shape.create", json!({"rect": [20,20,80,60], "fill": "#3270c0", "stroke": {"width": 5, "color": "#ee3355"}})).unwrap();
+    let defaults = (app.session.tools.foreground, app.session.tools.background, app.ui.tool_options.clone());
+    let original = shape(&app).clone();
+    let mut h = harness(app, false);
+    stroke_width(&mut h, "9");
+    assert_eq!(shape(h.state()).stroke.as_ref().map(|s| s.width), Some(9.0));
+    h.get_by_label("Fill color").click();
+    h.run_steps(3);
+    click_swatch(&mut h, "RGB", "RGB Green");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    h.get_by_label("Stroke color").click();
+    h.run_steps(3);
+    click_swatch(&mut h, "RGB", "RGB Blue");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    let edited = shape(h.state()).clone();
+    assert_ne!(edited.fill, original.fill);
+    assert_ne!(edited.stroke.as_ref().map(|s| s.paint.clone()), original.stroke.as_ref().map(|s| s.paint.clone()));
+    h.get_by_label("Fill").click();
+    h.run_steps(2);
+    assert!(shape(h.state()).fill.is_none(), "Fill off reached the shape");
+    assert_eq!((h.state().session.tools.foreground, h.state().session.tools.background, h.state().ui.tool_options.clone()), defaults);
+}
+
+/// 선택한 셰이프가 없으면 옵션바 편집이 다음 셰이프 기본값을 바꾼다.
+#[test]
+fn options_bar_edits_set_the_defaults_without_a_selected_shape() {
+    let mut app = app("rgb", 8);
+    app.ui.tool_options.shape_fill = true;
+    let mut h = harness(app, false);
+    stroke_width(&mut h, "9");
+    assert_eq!(h.state().ui.tool_options.stroke_width, 9.0);
+    h.get_by_label("Fill").click();
+    h.run_steps(2);
+    assert!(!h.state().ui.tool_options.shape_fill);
+    h.get_by_label("Fill color").click();
+    h.run_steps(3);
+    click_swatch(&mut h, "RGB", "RGB Green");
+    assert_eq!(h.state().session.tools.foreground, [0.0, 1.0, 0.0, 1.0]);
+    assert!(h.state().ui.tool_options.shape_fill, "picking a colour turns the default fill on");
 }
 
 /// #8741: a shape paint swatch draws a rounded fill over its transparency checker, so the checker

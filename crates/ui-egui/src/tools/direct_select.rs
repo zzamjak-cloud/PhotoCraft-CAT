@@ -100,6 +100,13 @@ pub struct DirectSelection {
     /// the anchor's subpath (`anchor_tools`).
     #[serde(skip)]
     pub(crate) subpath_press: Option<[f64; 2]>,
+    /// Path Selection 을 ⌥ 와 함께 눌렀다: 이 드래그는 선택한 컴포넌트를 옮기지 않고 복제한다.
+    #[serde(skip)]
+    pub(crate) duplicate: bool,
+    /// 레이어 패널에서 함께 선택한 다른 셰이프 레이어 패스에서 고른 앵커(마키, ⇧-클릭). `target` 이
+    /// 주 대상이고, 드래그·화살표는 이것까지 한 단계로 옮긴다(Photoshop).
+    #[serde(skip)]
+    pub(crate) extra: Vec<(PathRef, Vec<[usize; 2]>)>,
 }
 
 /// The cached structural check for one document revision. Type Paths are generated only when
@@ -207,11 +214,11 @@ pub(crate) fn path_of<'a>(app: &'a PhotocraftApp, target: &PathRef) -> Option<st
 /// the component partition are what the stored indices address. Valid while the target path still
 /// exists on the same document and carries the same signature.
 fn component_selection_matches(app: &PhotocraftApp, ds: &DirectSelection) -> bool {
-    if ds.drag.is_some() || app.ui.tool != Tool::PathSelection {
+    if ds.drag.is_some() || !crate::path_components::component_tool(app.ui.tool) {
         return false;
     }
     let (Some(owner), Some(target), Some(sig)) = (ds.owner.as_ref(), ds.target.as_ref(), ds.signature.as_ref()) else { return false };
-    if owner.tool != Tool::PathSelection {
+    if !crate::path_components::component_tool(owner.tool) {
         return false;
     }
     let Some(st) = app.session.active() else { return false };
@@ -317,10 +324,18 @@ impl Edit {
 
 /// Is Direct Selection what the pointer does now: its own tool, or a Pen (the Pen, Freeform Pen
 /// or Curvature Pen), an anchor point tool or Convert Point with ⌘/Ctrl held.
-fn direct(tool: Tool, mods: Modifiers) -> bool {
+/// 셰이프 도구의 ⌘ 도 마지막으로 고른 것이 Direct Selection 이면 그렇다(`hold_keys::shape_command_tool`).
+fn direct(app: &PhotocraftApp, mods: Modifiers) -> bool {
+    let tool = app.ui.tool;
     tool == Tool::DirectSelection
         || (matches!(tool, Tool::Pen | Tool::FreeformPen | Tool::CurvaturePen | Tool::AddAnchorPoint | Tool::DeleteAnchorPoint | Tool::ConvertPoint)
             && mods.command)
+        || crate::hold_keys::shape_command_tool(app, mods) == Some(Tool::DirectSelection)
+}
+
+/// [`direct`]: 지금 포인터가 Direct Selection 으로 동작하는가(펜·앵커 도구·셰이프 도구의 ⌘ 포함).
+pub(crate) fn acts_direct(app: &PhotocraftApp, mods: Modifiers) -> bool {
+    direct(app, mods)
 }
 
 /// Is Convert Point what the pointer does now: its own tool, or the Pen with ⌥ held while no path
@@ -357,7 +372,7 @@ fn owns(tool: Tool) -> bool {
 /// anchor its Auto Add put on a path is selected.
 pub fn shows(app: &PhotocraftApp, mods: Modifiers) -> bool {
     let ds = &app.ui.direct_selection;
-    direct(app.ui.tool, mods)
+    direct(app, mods)
         || curvature_idle(app, mods)
         || ds.drag.is_some()
         || matches!(app.ui.tool, Tool::AddAnchorPoint | Tool::DeleteAnchorPoint | Tool::ConvertPoint)
@@ -565,7 +580,7 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, mods: Modifiers) -> bool 
             let pen_idle = app.ui.pen.is_none();
             // Pen + ⌥ is Convert Point only while no path is being drawn.
             let convert = converting(tool, mods, pen_idle);
-            if !(direct(tool, mods) || convert) {
+            if !(direct(app, mods) || convert) {
                 return false;
             }
             if !pen_idle && tool != Tool::DirectSelection && !hits_pen(app, [x, y]) {
@@ -634,19 +649,46 @@ fn press(app: &mut PhotocraftApp, p: [f64; 2], mods: Modifiers, convert: bool) -
         let ds = &mut app.ui.direct_selection;
         ds.drag = Some(Drag::Marquee { start: p, end: p, add: mods.shift });
         ds.owner = owner;
+        ds.signature = None; // Direct Selection 의 선택은 컴포넌트 선택이 아니다
         return true;
     };
+    let targeted = targeted_layer_ids(app);
     if let PathRef::Layer(id) | PathRef::TypePath(id) = target
         && app.session.active().and_then(|st| st.active_layer).map(|l| l.0) != Some(id)
     {
-        let _ = app.run("layer.select", json!({"layer": id}));
+        // 이미 함께 선택한 레이어면 선택을 유지한 채 활성만 옮긴다.
+        let mode = if targeted.contains(&id) { "add" } else { "replace" };
+        // 명령 뒤 `cancel_stale` 이 활성 레이어가 바뀐 선택을 지우므로, 다른 레이어에서 고른 앵커를
+        // 이어 가도록 잠시 비켜 둔다(아래에서 대상이 바뀌면 판단한다).
+        let kept = std::mem::take(&mut app.ui.direct_selection);
+        let _ = app.run("layer.select", json!({"layer": id, "mode": mode}));
+        app.ui.direct_selection = kept;
     }
     let owner = Owner::current(app);
     let ds = &mut app.ui.direct_selection;
     if ds.target.as_ref() != Some(&target) {
-        *ds = DirectSelection { target: Some(target), ..Default::default() };
+        // 함께 선택한 레이어 사이: ⇧-클릭으로 다른 레이어의 앵커를 더하거나, 이미 고른 다른 레이어의
+        // 앵커를 누르면 고른 것을 모두 유지한 채 그 레이어가 주 대상이 된다.
+        let anchor = if let Hit::Anchor(k) = hit { Some(k) } else { None };
+        let both_targeted = [ds.target, Some(target)].iter().all(|r| matches!(r, Some(PathRef::Layer(id)) if targeted.contains(id)));
+        let held = ds.extra.iter().position(|(r, a)| *r == target && anchor.is_some_and(|k| a.contains(&k)));
+        if !convert && !mods.alt && anchor.is_some() && both_targeted && !ds.anchors.is_empty() && (mods.shift || held.is_some()) {
+            let anchors = match ds.extra.iter().position(|(r, _)| *r == target) {
+                Some(i) => ds.extra.remove(i).1,
+                None => Vec::new(),
+            };
+            if let Some(old) = ds.target {
+                ds.extra.push((old, std::mem::take(&mut ds.anchors)));
+            }
+            ds.target = Some(target);
+            ds.anchors = anchors;
+            ds.segment = None;
+        } else {
+            *ds = DirectSelection { target: Some(target), ..Default::default() };
+        }
     }
     ds.owner = owner;
+    ds.signature = None; // Direct Selection 의 선택은 컴포넌트 선택이 아니다
     let edit = match hit {
         Hit::Handle(k, h) => {
             let kn = base.subpaths.get(k[0]).and_then(|s| s.knots.get(k[1]));
@@ -681,6 +723,7 @@ fn press(app: &mut PhotocraftApp, p: [f64; 2], mods: Modifiers, convert: bool) -
             ds.segment = None;
             if mods.alt {
                 ds.anchors = edit::subpath_anchors(&base, k[0]);
+                ds.extra.clear();
             } else if mods.shift {
                 // ⇧-click toggles the anchor; a click that deselects drags nothing.
                 if let Some(i) = ds.anchors.iter().position(|a| *a == k) {
@@ -690,16 +733,19 @@ fn press(app: &mut PhotocraftApp, p: [f64; 2], mods: Modifiers, convert: bool) -
                 ds.anchors.push(k);
             } else if !ds.anchors.contains(&k) {
                 ds.anchors = vec![k];
+                ds.extra.clear();
             }
             Edit::Anchors(ds.anchors.clone())
         }
         Hit::Segment(k, _) if mods.alt => {
             ds.segment = None;
+            ds.extra.clear();
             ds.anchors = edit::subpath_anchors(&base, k[0]);
             Edit::Anchors(ds.anchors.clone())
         }
         Hit::Segment(k, t) => {
             ds.anchors.clear();
+            ds.extra.clear();
             ds.segment = Some(k);
             Edit::Segment(k, t)
         }
@@ -831,11 +877,18 @@ fn release(app: &mut PhotocraftApp, target: PathRef, base: &Path, edit: &Edit, s
     let (id, mut params) = match edit {
         Edit::Convert([s, k]) if !moved => ("path.convertPoint", json!({"subpath": s, "knot": k})),
         _ if !moved => return,
+        Edit::Anchors(a) if !app.ui.direct_selection.extra.is_empty() => {
+            // 함께 고른 다른 레이어의 앵커도 같은 만큼, 한 단계로.
+            let mut first = target.params(app);
+            first["anchors"] = json!(a);
+            let targets: Vec<Value> = std::iter::once(first).chain(extra_params(app)).collect();
+            ("path.moveAnchors", json!({"targets": targets, "move": [end[0] - start[0], end[1] - start[1]]}))
+        }
         e => e.command(start, end),
     };
     // The Convert Point tool names its steps as the reference does; the Pen's ⌥ and Direct
     // Selection (Convert Point with ⌘ too) keep the commands' own names.
-    let convert_tool = app.ui.tool == Tool::ConvertPoint && !direct(app.ui.tool, mods);
+    let convert_tool = app.ui.tool == Tool::ConvertPoint && !direct(app, mods);
     let step_name = match edit {
         Edit::Convert(_) if convert_tool => Some("Change Anchor Point"),
         Edit::Handle(.., true) if convert_tool => Some("Corner Drag"),
@@ -844,7 +897,9 @@ fn release(app: &mut PhotocraftApp, target: PathRef, base: &Path, edit: &Edit, s
     if let (Some(p), Some(name)) = (params.as_object_mut(), step_name) {
         p.insert("stepName".into(), json!(name));
     }
-    if let (Some(p), Some(t)) = (params.as_object_mut(), target.params(app).as_object()) {
+    if params.get("targets").is_none()
+        && let (Some(p), Some(t)) = (params.as_object_mut(), target.params(app).as_object())
+    {
         p.extend(t.clone());
     }
     if let (Some(p), Some(key)) = (params.as_object_mut(), app.ui.direct_selection.coalesce.take()) {
@@ -865,13 +920,65 @@ fn release(app: &mut PhotocraftApp, target: PathRef, base: &Path, edit: &Edit, s
     }
 }
 
+/// [`DirectSelection::extra`] 의 대상별 `path.moveAnchors` 대상(`targets` 항목). 지금 고칠 수 없거나
+/// 앵커가 없어진 것은 뺀다.
+fn extra_params(app: &PhotocraftApp) -> Vec<Value> {
+    app.ui
+        .direct_selection
+        .extra
+        .iter()
+        .filter(|(r, a)| writable(app, r) && path_of(app, r).is_some_and(|p| a.iter().all(|[s, k]| p.subpaths.get(*s).is_some_and(|sp| *k < sp.knots.len()))))
+        .map(|(r, a)| {
+            let mut t = r.params(app);
+            t["anchors"] = json!(a);
+            t
+        })
+        .collect()
+}
+
 /// End of a marquee: select the anchors inside it on the frontmost path that has any (⇧ adds).
 /// A click on empty canvas deselects.
 fn marquee(app: &mut PhotocraftApp, start: [f64; 2], end: [f64; 2], add: bool) {
     let rect = [start[0], start[1], end[0], end[1]];
-    let hits = candidates(app).into_iter().map(|(r, path)| (r, edit::anchors_in(&path, rect))).find(|(_, a)| !a.is_empty());
+    let all: Vec<(PathRef, Vec<[usize; 2]>)> =
+        candidates(app).into_iter().map(|(r, path)| (r, edit::anchors_in(&path, rect))).filter(|(_, a)| !a.is_empty()).collect();
+    let hits = all.first().cloned();
+    // 레이어 패널에서 함께 선택한 다른 셰이프 레이어의 앵커도 고른다(주 대상이 그런 레이어일 때).
+    let targeted = targeted_layer_ids(app);
+    let is_targeted = |r: &PathRef| matches!(r, PathRef::Layer(id) if targeted.contains(id));
+    let more: Vec<(PathRef, Vec<[usize; 2]>)> = match &hits {
+        Some((r, _)) if is_targeted(r) => all.iter().skip(1).filter(|(o, _)| is_targeted(o)).cloned().collect(),
+        _ => Vec::new(),
+    };
     let owner = Owner::current(app);
     let ds = &mut app.ui.direct_selection;
+    let merge = |into: &mut Vec<[usize; 2]>, from: Vec<[usize; 2]>| {
+        for a in from {
+            if !into.contains(&a) {
+                into.push(a);
+            }
+        }
+    };
+    if add && ds.target.is_some() {
+        // ⇧-마키: 주 대상이든 함께 고른 레이어든 각자의 목록에 더한다.
+        let mut picked = false;
+        for (r, anchors) in all.into_iter().filter(|(r, _)| Some(*r) == ds.target || (is_targeted(r) && ds.target.as_ref().is_some_and(is_targeted))) {
+            picked = true;
+            if Some(r) == ds.target {
+                merge(&mut ds.anchors, anchors);
+            } else if let Some((_, a)) = ds.extra.iter_mut().find(|(o, _)| *o == r) {
+                merge(a, anchors);
+            } else {
+                ds.extra.push((r, anchors));
+            }
+        }
+        if picked {
+            ds.segment = None;
+            ds.owner = owner;
+            ds.signature = None; // Direct Selection 의 선택은 컴포넌트 선택이 아니다
+            return;
+        }
+    }
     match hits {
         Some((r, anchors)) if add && ds.target.as_ref() == Some(&r) => {
             for a in anchors {
@@ -881,14 +988,16 @@ fn marquee(app: &mut PhotocraftApp, start: [f64; 2], end: [f64; 2], add: bool) {
             }
             ds.segment = None;
         }
-        Some((r, anchors)) => *ds = DirectSelection { target: Some(r), anchors, ..Default::default() },
+        Some((r, anchors)) => *ds = DirectSelection { target: Some(r), anchors, extra: more, ..Default::default() },
         None if add => {}
         None => {
             ds.anchors.clear();
+            ds.extra.clear();
             ds.segment = None;
         }
     }
     ds.owner = owner;
+    ds.signature = None; // Direct Selection 의 선택은 컴포넌트 선택이 아니다
 }
 
 /// Arrow keys with Direct Selection and selected anchors (#4486), as in Photoshop: nudge them
@@ -915,8 +1024,18 @@ pub fn arrow_keys(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
         for mods in [Modifiers::SHIFT, Modifiers::NONE] {
             if ctx.input_mut(|i| i.consume_key(mods, key)) {
                 let k = if mods.shift { 10.0 } else { 1.0 };
-                let mut params = json!({"anchors": anchors, "move": [ux * k, uy * k]});
-                if let (Some(p), Some(t)) = (params.as_object_mut(), target.params(app).as_object()) {
+                let extra = extra_params(app);
+                let mut params = if extra.is_empty() {
+                    json!({"anchors": anchors, "move": [ux * k, uy * k]})
+                } else {
+                    // 함께 고른 다른 레이어의 앵커도 한 단계로.
+                    let mut first = target.params(app);
+                    first["anchors"] = json!(anchors);
+                    json!({"targets": std::iter::once(first).chain(extra).collect::<Vec<_>>(), "move": [ux * k, uy * k]})
+                };
+                if params.get("targets").is_none()
+                    && let (Some(p), Some(t)) = (params.as_object_mut(), target.params(app).as_object())
+                {
                     p.extend(t.clone());
                 }
                 // The nudge makes a new revision: the selection follows it, as after a drag.
@@ -936,6 +1055,84 @@ pub fn arrow_keys(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
     false
 }
 
+/// ⌫/Delete 가 지울 앵커 선택(Photoshop): Direct Selection 도구, 또는 그 도구를 ⌘ 로 임시로 쓰며
+/// 셰이프 도구에서 고른 앵커. 선택이 아직 유효하고 지워도 패스에 앵커가 남을 때만 명령 인자를 돌려준다
+/// (다 지우게 되면 기존 경로, 곧 레이어 삭제로 간다). 함께 고른 다른 레이어의 앵커도 한 단계로.
+fn delete_anchors_params(app: &PhotocraftApp) -> Option<Value> {
+    let ds = &app.ui.direct_selection;
+    let target = ds.target.filter(|t| *t != PathRef::Pen)?;
+    let tool_ok = app.ui.tool == Tool::DirectSelection || crate::vector_ui::is_shape_tool(app.ui.tool);
+    if !tool_ok
+        || ds.anchors.is_empty()
+        || ds.drag.is_some()
+        || ds.signature.is_some()
+        || app.ui.pen.is_some()
+        || app.ui.transform.is_some()
+        || !still_valid(app, ds)
+        || !writable(app, &target)
+    {
+        return None;
+    }
+    let leaves_anchors = |r: &PathRef, a: &[[usize; 2]]| {
+        path_of(app, r).is_some_and(|p| {
+            let mut gone = a.to_vec();
+            gone.sort_unstable();
+            gone.dedup();
+            gone.iter().all(|[s, k]| p.subpaths.get(*s).is_some_and(|sp| *k < sp.knots.len()))
+                && p.subpaths.iter().map(|sp| sp.knots.len()).sum::<usize>() > gone.len()
+        })
+    };
+    if !leaves_anchors(&target, &ds.anchors) {
+        return None;
+    }
+    let extra: Vec<Value> = ds
+        .extra
+        .iter()
+        .filter(|(r, a)| writable(app, r) && leaves_anchors(r, a))
+        .map(|(r, a)| {
+            let mut t = r.params(app);
+            t["anchors"] = json!(a);
+            t
+        })
+        .collect();
+    let mut first = target.params(app);
+    first["anchors"] = json!(ds.anchors);
+    Some(if extra.is_empty() { first } else { json!({"targets": std::iter::once(first).chain(extra).collect::<Vec<_>>()}) })
+}
+
+/// ⌫/Delete with anchors picked by Direct Selection (also the Shape tools' ⌘): removes exactly those
+/// anchors and their segments, one history step, never the layer (`path.deleteAnchors`). Returns
+/// true when the key was used.
+pub fn delete_key(app: &mut PhotocraftApp, ctx: &egui::Context, focus: crate::shortcut_dispatch::Focus) -> bool {
+    use crate::shortcut_dispatch::Focus;
+    if matches!(focus, Focus::Text | Focus::DeletingWidget) {
+        return false;
+    }
+    cancel_stale(app);
+    let mods = ctx.input(|i| i.modifiers);
+    if mods.command || mods.ctrl || mods.shift || mods.alt {
+        return false;
+    }
+    let Some(params) = delete_anchors_params(app) else { return false };
+    if !ctx.input_mut(|i| i.consume_key(mods, egui::Key::Backspace) || i.consume_key(mods, egui::Key::Delete)) {
+        return false;
+    }
+    // The anchors shift: the selection would point at the wrong ones.
+    match app.run("path.deleteAnchors", params) {
+        Ok(_) => app.ui.direct_selection = DirectSelection::default(),
+        Err(e) => {
+            app.ui.status = e;
+            app.ui.status_error = true;
+        }
+    }
+    true
+}
+
+/// 레이어 패널에서 선택한 레이어 id(활성 레이어 포함).
+pub(crate) fn targeted_layer_ids(app: &PhotocraftApp) -> Vec<u64> {
+    app.session.active().map(|st| st.selected_layers().into_iter().map(|l| l.0).chain(st.active_layer.map(|l| l.0)).collect()).unwrap_or_default()
+}
+
 /// Paths with their anchors (selected ones filled), the shown handles, the drag's preview in
 /// place of its path, and the marquee. `paths` false (View › Show › Target Path off) leaves only
 /// the marquee.
@@ -949,9 +1146,32 @@ pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, to_scr: &dyn F
     } else {
         candidates(app)
     };
+    // Photoshop: 레이어 패널에서 선택한(대상) 레이어의 패스와 지금 고른 패스만 앵커와 함께 보인다.
+    // 다른 셰이프 레이어는 누르면 대상이 되지만(`hit_target`), 그 전에는 포인터 아래일 때 윤곽만.
+    let targeted = targeted_layer_ids(app);
+    let (shown, others): (Vec<_>, Vec<_>) =
+        shown.into_iter().partition(|(r, _)| !matches!(r, PathRef::Layer(id) if !targeted.contains(id) && ds.target.as_ref() != Some(r) && !ds.extra.iter().any(|(o, _)| o == r)));
+    if let Some(at) = app.hover_doc.filter(|_| paths && ds.drag.is_none()) {
+        let tol = 6.0 / f64::from(app.point_zoom().max(0.01));
+        let under = others.iter().find(|(_, path)| {
+            edit::hit(path, Point::new(at[0], at[1]), tol, &[]).is_some() || path.subpaths.iter().any(|s| crate::vector_ui::point_in_subpath(s, at))
+        });
+        if let Some((_, path)) = under {
+            crate::vector_ui::draw_outline(painter, path, to_scr, accent);
+        }
+    }
     for (r, path) in shown {
+        let extra = ds.extra.iter().find(|(o, _)| *o == r).map(|(_, a)| a.as_slice()).unwrap_or_default();
         let path = match &ds.drag {
             Some(Drag::Edit { target, preview: Some(p), .. }) if *target == r => p.clone(),
+            // 함께 고른 다른 레이어의 앵커도 드래그를 따라 움직여 보인다.
+            Some(Drag::Edit { edit: Edit::Anchors(_), start, end, .. }) if !extra.is_empty() => {
+                let mut p = path.clone();
+                match edit::move_anchors(&mut p, extra, [end[0] - start[0], end[1] - start[1]]) {
+                    Ok(_) => p,
+                    Err(_) => path,
+                }
+            }
             _ => path,
         };
         crate::vector_ui::draw_outline(painter, &path, to_scr, accent);
@@ -964,7 +1184,8 @@ pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, to_scr: &dyn F
         }
         for (s, sp) in path.subpaths.iter().enumerate() {
             for (k, kn) in sp.knots.iter().enumerate() {
-                crate::vector_ui::draw_anchor(painter, to_scr([kn.anchor.x, kn.anchor.y]), ours && ds.anchors.contains(&[s, k]), accent);
+                let picked = (ours && ds.anchors.contains(&[s, k])) || extra.contains(&[s, k]);
+                crate::vector_ui::draw_anchor(painter, to_scr([kn.anchor.x, kn.anchor.y]), picked, accent);
             }
         }
     }
@@ -988,6 +1209,18 @@ mod convert_point_tolerance_tests;
 
 #[cfg(test)]
 mod convert_point_drag_segment_tests;
+
+#[cfg(test)]
+mod command_marquee_tests;
+
+#[cfg(test)]
+mod targeted_overlay_tests;
+
+#[cfg(test)]
+mod multi_layer_tests;
+
+#[cfg(test)]
+mod delete_anchors_tests;
 
 #[cfg(test)]
 mod freeform_command_tests {

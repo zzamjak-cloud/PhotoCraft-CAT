@@ -606,6 +606,8 @@ pub(super) fn tool_event_with_view(app: &mut PhotocraftApp, ev: ToolEvent, mods:
                     }
                     // The component pressed is selected, so the drag moves it (and the others selected).
                     crate::path_components::press(app, [x, y], mods.shift);
+                    // ⌥: 놓을 때 옮기지 않고 사본을 만든다(누른 컴포넌트가 선택된 뒤).
+                    app.ui.direct_selection.duplicate = mods.alt;
                 }
                 Tool::Pen => {
                     if !(mods.alt && crate::vector_ui::pen_grab_handle(app, x, y)) {
@@ -930,6 +932,10 @@ pub(crate) fn event_tool(app: &PhotocraftApp, mods: egui::Modifiers) -> Tool {
     match app.active_tool() {
         t if app.tool_override.is_none() && mods.command && crate::hold_keys::cmd_moves(t) && app.ui.transform.is_none() && app.ui.text_edit.is_none() => {
             Tool::Move
+        }
+        // 셰이프 도구의 ⌘: 임시 Path Selection / Direct Selection(`hold_keys::shape_command_tool`).
+        t if app.tool_override.is_none() && crate::hold_keys::shape_command_tool(app, mods).is_some() => {
+            crate::hold_keys::shape_command_tool(app, mods).unwrap_or(t)
         }
         t => t,
     }

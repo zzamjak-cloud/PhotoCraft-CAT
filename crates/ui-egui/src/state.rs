@@ -419,6 +419,10 @@ pub struct UiState {
     /// Direct Selection tool: selected anchors and the drag in progress (#790).
     #[serde(default)]
     pub direct_selection: crate::direct_select::DirectSelection,
+    /// Path Selection 이 ⌘C 로 복사한 패스 컴포넌트: ⌘V 가 활성 셰이프 레이어에 제자리로 붙인다.
+    /// 일반 Edit › Copy / Cut 이 성공하면 비운다(마지막 복사가 이긴다).
+    #[serde(skip)]
+    pub path_component_clipboard: Option<photocraft_doc::Path>,
     /// A live rectangle's corner radius widget being dragged (TOOL-214-12).
     #[serde(skip)]
     pub corner_radius: Option<crate::corner_radius::Drag>,
@@ -693,6 +697,7 @@ impl Default for UiState {
             pen_doc: None,
             stroke_editor: None,
             direct_selection: Default::default(),
+            path_component_clipboard: None,
             corner_radius: None,
             type_path_drag: None,
             type_path_geometry_cache: Default::default(),

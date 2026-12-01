@@ -334,6 +334,7 @@ impl PhotocraftApp {
         }
         if result.is_ok() && matches!(id, "edit.copy" | "edit.cut" | "edit.copyMerged") {
             self.clip_external = false;
+            self.ui.path_component_clipboard = None;
             self.export_os_clipboard();
         }
     }

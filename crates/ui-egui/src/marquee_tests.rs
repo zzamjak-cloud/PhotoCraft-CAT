@@ -1205,3 +1205,35 @@ fn size_readout_follows_the_ruler_unit() {
     ur.rulers = Unit::Millimeters;
     assert_eq!(crate::canvas::readout_in(&ur, 150.0, [1644.0, 2659.0], [0.0, 0.0, 3425.0, 100.0])[0], "579.97 mm");
 }
+
+/// 새 선택 드래그를 시작하면 놓기 전에도 기존 선택 테두리를 숨긴다. 추가(⇧) 모드와 기존 선택 안의
+/// 이동 드래그는 기존 선택을 계속 보여 준다.
+#[test]
+fn a_new_marquee_drag_hides_the_selection_it_replaces() {
+    for tool in [Tool::RectMarquee, Tool::EllipseMarquee] {
+        let mut h = harness(tool);
+        press_at(&mut h, 20.0, 20.0, Modifiers::NONE);
+        release_at(&mut h, 80.0, 60.0, Modifiers::NONE);
+        assert!(!selection(&h).is_empty(), "{tool:?}: the first marquee selects");
+        assert!(!crate::canvas::marquee_replaces_selection(h.state()), "{tool:?}: no drag, the selection shows");
+
+        press_at(&mut h, 150.0, 120.0, Modifiers::NONE);
+        move_to(&mut h, 220.0, 180.0);
+        assert!(crate::canvas::marquee_replaces_selection(h.state()), "{tool:?}: a new-selection drag hides the old ants");
+        release_at(&mut h, 220.0, 180.0, Modifiers::NONE);
+        assert!(!crate::canvas::marquee_replaces_selection(h.state()), "{tool:?}: released");
+
+        mods(&mut h, Modifiers::SHIFT);
+        press_at(&mut h, 300.0, 200.0, Modifiers::SHIFT);
+        move_to(&mut h, 350.0, 250.0);
+        assert!(!crate::canvas::marquee_replaces_selection(h.state()), "{tool:?}: adding keeps the old ants");
+        release_at(&mut h, 350.0, 250.0, Modifiers::SHIFT);
+        mods(&mut h, Modifiers::NONE);
+
+        press_at(&mut h, 180.0, 150.0, Modifiers::NONE);
+        move_to(&mut h, 200.0, 170.0);
+        assert!(h.state().drag.as_ref().is_some_and(|d| d.sel_move.is_some()), "{tool:?}: a press inside moves the outline");
+        assert!(!crate::canvas::marquee_replaces_selection(h.state()), "{tool:?}: moving keeps the ants");
+        release_at(&mut h, 200.0, 170.0, Modifiers::NONE);
+    }
+}

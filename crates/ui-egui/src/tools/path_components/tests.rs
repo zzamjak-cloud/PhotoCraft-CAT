@@ -536,3 +536,323 @@ fn structural_selection_validation_is_cached_per_revision() {
     assert!(super::selected(&app).is_some());
     assert_eq!(computations(&app), 2, "only the next revision needs a new signature");
 }
+
+/// 세 사각형 컴포넌트가 있는 셰이프 레이어, Path Selection 선택.
+fn three_squares() -> PhotocraftApp {
+    let mut app = app();
+    square(&mut app, 10.0, 10.0, 40.0);
+    app.ui.tool_options.pen_path_op = "combine".into();
+    square(&mut app, 100.0, 10.0, 40.0);
+    square(&mut app, 100.0, 100.0, 40.0);
+    app.ui.tool = Tool::PathSelection;
+    app
+}
+
+fn layer_count(app: &PhotocraftApp) -> usize {
+    app.session.active().unwrap().doc.layers.len()
+}
+
+fn first_anchor(path: &Path, s: usize) -> (f64, f64) {
+    let a = path.subpaths[s].knots[0].anchor;
+    (a.x, a.y)
+}
+
+/// ⌥ 드래그(누르기→이동→놓기): 선택한 컴포넌트는 제자리, 놓은 자리에 사본이 생기고 사본이 선택된다.
+/// 드래그 중 미리보기는 사본만 옮긴다. 한 번의 Undo 로 되돌아간다.
+#[test]
+fn alt_drag_duplicates_the_selected_component() {
+    use crate::canvas::{ToolEvent, tool_event};
+    let mut app = three_squares();
+    let before = shape(&app).1.path;
+    let steps = history(&app);
+    let alt = egui::Modifiers::ALT;
+    tool_event(&mut app, ToolEvent::Down { x: 30.0, y: 30.0, pressure: 1.0 }, alt);
+    assert_eq!(super::selected(&app).map(|(.., h)| h), Some(vec![0]), "⌥-press selects the component under it");
+    tool_event(&mut app, ToolEvent::Move { x: 40.0, y: 90.0, pressure: 1.0 }, alt);
+    let copies = super::duplicate_preview(&app, [10.0, 60.0]).expect("the drag previews the copy");
+    assert_eq!((copies.subpaths.len(), first_anchor(&copies, 0)), (1, (20.0, 70.0)));
+    assert!(super::moved_selected(&app, [10.0, 60.0]).is_none(), "the original is not previewed moving");
+    tool_event(&mut app, ToolEvent::Up { x: 40.0, y: 90.0 }, alt);
+    let p = shape(&app).1.path;
+    assert_eq!(p.components().len(), 4);
+    assert_eq!(p.subpaths[..3], before.subpaths[..], "the originals stay");
+    assert_eq!(first_anchor(&p, 3), (20.0, 70.0), "the copy lands at the drag offset");
+    assert_eq!(super::selected(&app).map(|(.., h)| h), Some(vec![3]), "the copy is selected");
+    assert!(!app.ui.direct_selection.duplicate);
+    assert_eq!(history(&app), steps + 1);
+    assert!(app.session.undo());
+    assert_eq!(shape(&app).1.path, before);
+}
+
+/// 여러 컴포넌트, 모두 선택해도 ⌥ 드래그는 사본을 만든다(이동과 달리 전체 패스 이동으로 가지 않는다).
+#[test]
+fn alt_drag_duplicates_every_selected_component() {
+    let mut app = three_squares();
+    for at in [[30.0, 30.0], [120.0, 30.0], [120.0, 120.0]] {
+        super::press(&mut app, at, true);
+    }
+    app.ui.direct_selection.duplicate = true;
+    crate::vector_ui::path_selection_finish(&mut app, [30.0, 30.0], [35.0, 30.0]);
+    let p = shape(&app).1.path;
+    assert_eq!(p.components().len(), 6);
+    assert_eq!((first_anchor(&p, 0), first_anchor(&p, 3), first_anchor(&p, 5)), ((10.0, 10.0), (15.0, 10.0), (105.0, 100.0)));
+    assert_eq!(super::selected(&app).map(|(.., h)| h), Some(vec![3, 4, 5]));
+}
+
+/// ⌫/Delete: 선택한 컴포넌트만 지우고(레이어 유지) 선택 해제, Undo 로 복원.
+#[test]
+fn delete_removes_the_selected_component() {
+    let ctx = egui::Context::default();
+    for k in [Key::Delete, Key::Backspace] {
+        let mut app = three_squares();
+        let before = shape(&app).1.path;
+        let (steps, layers) = (history(&app), layer_count(&app));
+        super::press(&mut app, [120.0, 30.0], false);
+        key(&mut app, &ctx, k, egui::Modifiers::NONE);
+        let p = shape(&app).1.path;
+        assert_eq!(p.components().len(), 2, "{k:?}");
+        assert_eq!((first_anchor(&p, 0), first_anchor(&p, 1)), ((10.0, 10.0), (100.0, 100.0)), "{k:?}");
+        assert_eq!(layer_count(&app), layers, "{k:?}: the layer stays");
+        assert!(super::selected(&app).is_none(), "{k:?}");
+        assert_eq!(history(&app), steps + 1, "{k:?}");
+        assert_eq!(app.session.active().unwrap().history.undo_label(), Some("Delete Path"));
+        assert!(app.session.undo());
+        assert_eq!(shape(&app).1.path, before, "{k:?}");
+    }
+}
+
+/// 모든 컴포넌트를 선택한 ⌫ 는 컴포넌트 삭제가 아니라 기존 경로(레이어 삭제)로 간다.
+#[test]
+fn delete_with_every_component_selected_keeps_the_usual_route() {
+    let ctx = egui::Context::default();
+    let mut app = three_squares();
+    let layers = layer_count(&app);
+    for at in [[30.0, 30.0], [120.0, 30.0], [120.0, 120.0]] {
+        super::press(&mut app, at, true);
+    }
+    key(&mut app, &ctx, Key::Delete, egui::Modifiers::NONE);
+    assert_ne!(app.session.active().unwrap().history.undo_label(), Some("Delete Path"));
+    assert_eq!(layer_count(&app), layers - 1, "the shape layer is deleted");
+}
+
+/// ⌘C 후 ⌘V: 같은 셰이프 레이어에 제자리로 붙고(레이어 수 그대로) 붙인 것이 선택된다.
+#[test]
+fn copy_and_paste_components_in_place() {
+    let ctx = egui::Context::default();
+    let mut app = three_squares();
+    let (steps, layers) = (history(&app), layer_count(&app));
+    super::press(&mut app, [120.0, 120.0], false);
+    key(&mut app, &ctx, Key::C, egui::Modifiers::COMMAND);
+    assert_eq!(history(&app), steps, "copying adds no step");
+    assert!(app.ui.path_component_clipboard.is_some());
+    key(&mut app, &ctx, Key::V, egui::Modifiers::COMMAND);
+    let p = shape(&app).1.path;
+    assert_eq!(p.components().len(), 4);
+    assert_eq!(p.subpaths[3].knots, p.subpaths[2].knots, "pasted in place");
+    assert_eq!(layer_count(&app), layers, "into the same layer");
+    assert_eq!(super::selected(&app).map(|(.., h)| h), Some(vec![3]));
+    assert_eq!(history(&app), steps + 1);
+    assert!(app.session.undo());
+    assert_eq!(shape(&app).1.path.components().len(), 3);
+}
+
+/// 컴포넌트 선택이 없으면 ⌘C 는 컴포넌트를 담지 않고, ⌘V·⌫ 는 패스 컴포넌트를 건드리지 않는다.
+/// 일반 Edit › Copy 가 성공하면 컴포넌트 클립보드는 비워진다(마지막 복사가 이긴다).
+#[test]
+fn without_a_component_selection_the_keys_keep_their_usual_route() {
+    let ctx = egui::Context::default();
+    let mut app = three_squares();
+    let before = shape(&app).1.path;
+    key(&mut app, &ctx, Key::C, egui::Modifiers::COMMAND);
+    assert!(app.ui.path_component_clipboard.is_none());
+    key(&mut app, &ctx, Key::V, egui::Modifiers::COMMAND);
+    assert_eq!(shape(&app).1.path.components().len(), 3, "nothing to paste");
+    key(&mut app, &ctx, Key::Delete, egui::Modifiers::NONE);
+    assert_ne!(app.session.active().unwrap().history.undo_label(), Some("Delete Path"));
+    if let Some(st) = app.session.active()
+        && let Some(LayerContent::Shape(sh)) = st.active_layer.and_then(|id| st.doc.layer(id)).map(|l| &l.content)
+    {
+        assert_eq!(sh.path, before);
+    }
+    // 다른 도구에서는 클립보드가 있어도 ⌘V 가 컴포넌트를 붙이지 않는다.
+    let mut app = three_squares();
+    super::press(&mut app, [30.0, 30.0], false);
+    assert!(super::copy_selected(&mut app));
+    app.ui.tool = Tool::Move;
+    assert!(super::paste(&mut app).is_none());
+    app.run("select.all", json!({})).unwrap();
+    app.run("edit.copy", json!({})).unwrap();
+    assert!(app.ui.path_component_clipboard.is_none(), "a pixel copy replaces the component clipboard");
+}
+
+/// ⌘J: 선택한 컴포넌트만 담은 새 셰이프 레이어가 원본 바로 위에 생겨 활성화된다(칠은 원본과 같고
+/// 원본은 그대로, 한 단계). 컴포넌트 선택이 없으면 일반 Layer Via Copy(레이어 전체 복제).
+#[test]
+fn command_j_copies_selected_components_to_a_new_layer() {
+    let ctx = egui::Context::default();
+    let mut app = three_squares();
+    let (src, src_shape) = shape(&app);
+    let (steps, layers) = (history(&app), layer_count(&app));
+    super::press(&mut app, [120.0, 30.0], false);
+    super::press(&mut app, [120.0, 120.0], true);
+    key(&mut app, &ctx, Key::J, egui::Modifiers::COMMAND);
+    let (nid, sh) = shape(&app);
+    assert_ne!(nid, src, "the new layer is active");
+    assert_eq!(layer_count(&app), layers + 1);
+    assert_eq!(sh.path.components().len(), 2);
+    assert_eq!((first_anchor(&sh.path, 0), first_anchor(&sh.path, 1)), ((100.0, 10.0), (100.0, 100.0)));
+    assert_eq!(sh.fill, src_shape.fill, "the same fill");
+    let st = app.session.active().unwrap();
+    let ids: Vec<LayerId> = st.doc.layers.iter().map(|l| l.id).collect();
+    assert_eq!(ids.iter().position(|i| *i == nid), ids.iter().position(|i| *i == src).map(|i| i + 1), "right above");
+    let LayerContent::Shape(still) = &st.doc.layer(src).unwrap().content else { panic!("shape") };
+    assert_eq!(still.path, src_shape.path, "the source is unchanged");
+    assert_eq!(history(&app), steps + 1);
+    assert_eq!(super::selected(&app).map(|(r, .., h)| (r, h)), Some((PathRef::Layer(nid.0), vec![0, 1])));
+    assert!(app.session.undo());
+    assert_eq!(layer_count(&app), layers);
+    // 컴포넌트 선택 없이: 일반 Layer Via Copy 가 레이어 전체를 복제한다.
+    app.ui.direct_selection = Default::default();
+    key(&mut app, &ctx, Key::J, egui::Modifiers::COMMAND);
+    assert_eq!(layer_count(&app), layers + 1);
+    assert_eq!(shape(&app).1.path, src_shape.path, "the whole layer is copied");
+}
+
+/// 셰이프 도구에서 ⌘ 를 누르고 클릭·드래그: 임시 Path Selection 으로 컴포넌트를 고르고 옮긴다(새 셰이프는
+/// 그리지 않음). ⌘ 를 뗀 뒤에도(셰이프 도구 그대로) 선택이 남아 ⌘J 가 듣는다.
+#[test]
+fn command_with_a_shape_tool_is_a_temporary_path_selection() {
+    use crate::canvas::{ToolEvent, tool_event};
+    let ctx = egui::Context::default();
+    for release_command_first in [false, true] {
+        let mut app = three_squares();
+        app.ui.tool = Tool::Rectangle;
+        let cmd = egui::Modifiers::COMMAND;
+        assert_eq!(crate::canvas::event_tool(&app, cmd), Tool::PathSelection);
+        assert!(super::path_selecting(&app, cmd) && !super::path_selecting(&app, egui::Modifiers::NONE));
+        let (src, before) = shape(&app);
+        let (steps, layers) = (history(&app), layer_count(&app));
+        assert_eq!(super::hovered(&app, [120.0, 30.0]).map(|p| first_anchor(&p, 0)), Some((100.0, 10.0)), "the hover outline");
+        tool_event(&mut app, ToolEvent::Down { x: 120.0, y: 30.0, pressure: 1.0 }, cmd);
+        tool_event(&mut app, ToolEvent::Up { x: 120.0, y: 30.0 }, cmd);
+        assert_eq!((history(&app), layer_count(&app)), (steps, layers), "a ⌘-click draws no shape");
+        assert_eq!(super::selected(&app).map(|(.., h)| h), Some(vec![1]));
+        // ⌘-드래그는 선택한 컴포넌트를 옮긴다.
+        tool_event(&mut app, ToolEvent::Down { x: 120.0, y: 30.0, pressure: 1.0 }, cmd);
+        tool_event(&mut app, ToolEvent::Move { x: 125.0, y: 35.0, pressure: 1.0 }, cmd);
+        tool_event(&mut app, ToolEvent::Up { x: 125.0, y: 35.0 }, cmd);
+        let p = shape(&app).1.path;
+        assert_eq!((first_anchor(&p, 0), first_anchor(&p, 1)), ((10.0, 10.0), (105.0, 15.0)));
+        assert_eq!(history(&app), steps + 1);
+        assert_eq!(app.ui.tool, Tool::Rectangle, "the tool stays");
+        assert_eq!(super::selected(&app).map(|(.., h)| h), Some(vec![1]), "the selection stays after ⌘ is let go");
+        let mods = if release_command_first { egui::Modifiers::COMMAND } else { egui::Modifiers { command: true, mac_cmd: true, ..Default::default() } };
+        key(&mut app, &ctx, Key::J, mods);
+        let (nid, sh) = shape(&app);
+        assert_ne!(nid, src);
+        assert_eq!((layer_count(&app), sh.path.components().len()), (layers + 1, 1));
+        assert_eq!(shape(&app).1.path.subpaths.len(), 1);
+        let _ = before;
+    }
+}
+
+/// ⌘⌥-드래그(셰이프 도구)는 사본을 만들고, 마지막으로 고른 것이 Direct Selection 이면 ⌘ 는 Direct
+/// Selection 이 된다(앵커 선택).
+#[test]
+fn command_with_a_shape_tool_duplicates_and_follows_the_last_a_tool() {
+    use crate::canvas::{ToolEvent, tool_event};
+    let mut app = three_squares();
+    app.ui.tool = Tool::EllipseShape;
+    let ca = egui::Modifiers { command: true, alt: true, ..Default::default() };
+    tool_event(&mut app, ToolEvent::Down { x: 120.0, y: 120.0, pressure: 1.0 }, ca);
+    tool_event(&mut app, ToolEvent::Move { x: 120.0, y: 160.0, pressure: 1.0 }, ca);
+    tool_event(&mut app, ToolEvent::Up { x: 120.0, y: 160.0 }, ca);
+    let p = shape(&app).1.path;
+    assert_eq!(p.components().len(), 4);
+    assert_eq!((first_anchor(&p, 2), first_anchor(&p, 3)), ((100.0, 100.0), (100.0, 140.0)));
+    assert_eq!(super::selected(&app).map(|(.., h)| h), Some(vec![3]));
+
+    let mut app = three_squares();
+    app.ui.remember_group_tool(Tool::DirectSelection);
+    app.ui.tool = Tool::Rectangle;
+    let cmd = egui::Modifiers::COMMAND;
+    assert_eq!(crate::canvas::event_tool(&app, cmd), Tool::DirectSelection);
+    assert!(!super::path_selecting(&app, cmd));
+    tool_event(&mut app, ToolEvent::Down { x: 100.0, y: 10.0, pressure: 1.0 }, cmd);
+    tool_event(&mut app, ToolEvent::Up { x: 100.0, y: 10.0 }, cmd);
+    assert_eq!(app.ui.direct_selection.anchors, vec![[1, 0]], "⌘-click selects the anchor");
+}
+
+/// Direct Selection(⌘ 임시 포함)으로 고른 앵커는 ⌘ 를 떼도 컴포넌트 선택이 아니다: ⌫ 는 컴포넌트를
+/// 지우지 않고, ⌘J 는 컴포넌트를 새 레이어로 만들지 않는다.
+#[test]
+fn anchors_picked_with_direct_selection_are_not_a_component_selection() {
+    use crate::canvas::{ToolEvent, tool_event};
+    let ctx = egui::Context::default();
+    let mut app = three_squares();
+    app.ui.remember_group_tool(Tool::DirectSelection);
+    app.ui.tool = Tool::Rectangle;
+    let cmd = egui::Modifiers::COMMAND;
+    tool_event(&mut app, ToolEvent::Down { x: 100.0, y: 10.0, pressure: 1.0 }, cmd);
+    tool_event(&mut app, ToolEvent::Up { x: 100.0, y: 10.0 }, cmd);
+    assert_eq!(app.ui.direct_selection.anchors, vec![[1, 0]]);
+    assert!(super::selected(&app).is_none(), "an anchor selection is not a component selection");
+    let (layers, steps) = (layer_count(&app), history(&app));
+    assert!(super::components_to_new_layer(&mut app).is_none(), "⌘J does not copy components");
+    assert_eq!((layer_count(&app), history(&app)), (layers, steps));
+    // ⌫ 는 컴포넌트가 아니라 고른 앵커만 지운다(레이어는 남는다).
+    key(&mut app, &ctx, Key::Delete, egui::Modifiers::NONE);
+    assert_eq!(app.session.active().unwrap().history.undo_label(), Some("Delete Selection"));
+    assert_eq!((layer_count(&app), history(&app)), (layers, steps + 1));
+    // 선택이 없으면 셰이프 도구의 ⌫ 는 그대로 레이어 삭제.
+    let mut plain = three_squares();
+    plain.ui.tool = Tool::Rectangle;
+    key(&mut plain, &ctx, Key::Delete, egui::Modifiers::NONE);
+    assert!(layer_count(&plain) < layers, "no selection: the layer goes as before");
+}
+
+/// 컴포넌트 ⌘C 뒤 다른 앱에서 새 이미지를 복사하면 ⌘V 는 낡은 컴포넌트 클립보드가 아니라 그쪽을 붙인다.
+#[test]
+fn a_newer_os_clipboard_beats_the_component_clipboard() {
+    use std::sync::{Arc, Mutex};
+    let os: Arc<Mutex<Option<(u32, u32, Vec<u8>)>>> = Arc::default();
+    let reader = os.clone();
+    let services = crate::Services { clipboard_get_image: Some(Box::new(move || Ok(reader.lock().unwrap().clone()))), ..Default::default() };
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+    app.run("file.new", json!({"width": 200, "height": 200})).unwrap();
+    app.ui.tool = Tool::Pen;
+    app.ui.tool_options.vector_mode = "shape".into();
+    square(&mut app, 10.0, 10.0, 40.0);
+    app.ui.tool_options.pen_path_op = "combine".into();
+    square(&mut app, 100.0, 10.0, 40.0);
+    app.ui.tool = Tool::PathSelection;
+    let ctx = egui::Context::default();
+    // 복사 전에 이미 OS 클립보드에 있던 것은 컴포넌트 복사를 이기지 못한다.
+    *os.lock().unwrap() = Some((2, 2, [9u8, 9, 9, 255].repeat(4)));
+    super::press(&mut app, [120.0, 30.0], false);
+    key(&mut app, &ctx, Key::C, egui::Modifiers::COMMAND);
+    assert!(app.ui.path_component_clipboard.is_some());
+    key(&mut app, &ctx, Key::V, egui::Modifiers::COMMAND);
+    assert_eq!(shape(&app).1.path.components().len(), 3, "the component copy is pasted");
+    // 그 뒤 다른 앱이 새로 복사하면 컴포넌트 클립보드는 버려진다.
+    super::press(&mut app, [120.0, 30.0], false);
+    key(&mut app, &ctx, Key::C, egui::Modifiers::COMMAND);
+    let layers = layer_count(&app);
+    *os.lock().unwrap() = Some((3, 2, [255u8, 0, 0, 255].repeat(6)));
+    key(&mut app, &ctx, Key::V, egui::Modifiers::COMMAND);
+    assert!(app.ui.path_component_clipboard.is_none(), "the stale component clipboard is dropped");
+    assert_eq!(layer_count(&app), layers + 1, "the OS image is pasted as a new layer, not a component");
+}
+
+/// 복제할 컴포넌트 선택이 없는 ⌥ 드래그는 놓아도 아무것도 옮기지 않는다(미리보기는 원본을 그대로 둔다).
+#[test]
+fn alt_drag_without_a_component_selection_moves_nothing() {
+    let mut app = three_squares();
+    let (before, steps) = (shape(&app).1.path, history(&app));
+    assert!(super::selected(&app).is_none());
+    app.ui.direct_selection.duplicate = true;
+    crate::vector_ui::path_selection_finish(&mut app, [30.0, 30.0], [60.0, 80.0]);
+    assert_eq!(shape(&app).1.path, before);
+    assert_eq!(history(&app), steps);
+    assert!(!app.ui.direct_selection.duplicate);
+}

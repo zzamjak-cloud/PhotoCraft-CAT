@@ -1,5 +1,5 @@
 use super::curvature::curvature_refresh;
-use super::path_ops::{MovedPath, active_type_path, path_selection_preview, targeted_vector_mask, work_path_shown_in};
+use super::path_ops::{MovedPath, active_type_path, path_selection_copies, path_selection_preview, targeted_vector_mask, work_path_shown_in};
 use super::pen::{closing, over_first_anchor, shift_45};
 use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
 use photocraft_doc::vector::Path;
@@ -135,6 +135,51 @@ fn rubber_band_shown(app: &PhotocraftApp, tool: Tool, pen: &super::PenPath) -> b
     tool != Tool::Pen || pen.curvature || app.ui.tool_options.pen_rubber_band
 }
 
+/// Path Selection's selected components show solid anchors (a Work/saved path drag at its preview).
+fn draw_selected_components<'a>(
+    app: &PhotocraftApp,
+    painter: &egui::Painter,
+    to_scr: &dyn Fn([f64; 2]) -> Pos2,
+    accent: Color32,
+    moved: &dyn Fn(MovedPath) -> Option<&'a Path>,
+) {
+    let Some((r, path, _)) = crate::path_components::selected(app) else { return };
+    let path = match r {
+        crate::direct_select::PathRef::Work => moved(MovedPath::Work),
+        crate::direct_select::PathRef::Saved(_) => moved(MovedPath::Saved),
+        _ => None,
+    }
+    .unwrap_or(&path);
+    for k in app.ui.direct_selection.anchors.iter().filter_map(|[s, k]| path.subpaths.get(*s).and_then(|sp| sp.knots.get(*k))) {
+        draw_anchor(painter, to_scr([k.anchor.x, k.anchor.y]), true, accent);
+    }
+}
+
+/// 활성 레이어 말고 레이어 패널에서 함께 선택한, 보이는 셰이프 레이어의 패스.
+fn other_selected_shape_paths(st: Option<&photocraft_engine::DocState>) -> Vec<&Path> {
+    let Some(s) = st else { return Vec::new() };
+    s.selected_layers()
+        .into_iter()
+        .filter(|id| Some(*id) != s.active_layer)
+        .filter_map(|id| match s.doc.layer(id).filter(|l| l.visible).map(|l| &l.content) {
+            Some(LayerContent::Shape(sh)) => Some(&sh.path),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Path Selection(⌘ 임시 포함)의 호버: 포인터 아래 컴포넌트 윤곽을 굵게(드래그 중엔 없음).
+fn draw_component_hover(app: &PhotocraftApp, painter: &egui::Painter, to_scr: &dyn Fn([f64; 2]) -> Pos2, accent: Color32) {
+    if app.drag.is_some() {
+        return;
+    }
+    let Some(hover) = app.hover_doc.and_then(|at| crate::path_components::hovered(app, at)) else { return };
+    for (pts, closed) in path_lines(&hover, to_scr) {
+        let stroke = Stroke::new(2.0, accent);
+        painter.add(if closed { egui::Shape::closed_line(pts, stroke) } else { egui::Shape::line(pts, stroke) });
+    }
+}
+
 pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform, doc: &Document) {
     let tool = app.ui.tool;
     let accent = Tokens::get(painter.ctx()).accent;
@@ -165,7 +210,10 @@ pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform
         // above. The Work Path is drawn only while it is the path selected in the Paths panel or
         // a path tool is active, as in Photoshop: a Work Path left unselected (one a PSD arrived
         // with, or after Ctrl-click Load as Selection) would otherwise cover the marching ants (#6551).
-        let anchors = shows_anchors(tool);
+        let mods = painter.ctx().input(|i| i.modifiers);
+        // 셰이프 도구의 ⌘(임시 Path Selection)도 앵커를 보인다.
+        let path_selecting = crate::path_components::path_selecting(app, mods);
+        let anchors = shows_anchors(tool) || path_selecting;
         // A Path Selection drag shows its path where the release will put it.
         let moving = path_selection_preview(app, doc);
         let moved = |which: MovedPath| moving.as_ref().filter(|(m, _)| *m == which).map(|(_, p)| p);
@@ -189,6 +237,12 @@ pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform
                 draw_path(&sh.path, anchors);
             }
         }
+        // 레이어 패널에서 함께 선택한 다른 셰이프 레이어의 패스도 보인다(패스 도구·셰이프 도구, Photoshop).
+        if anchors || crate::path_components::component_tool(tool) {
+            for p in other_selected_shape_paths(st.filter(|s| s.doc.id == doc.id)) {
+                draw_path(p, anchors);
+            }
+        }
         // A targeted vector mask shows its path with any tool (#196).
         if let Some((_, p)) = targeted_vector_mask(app) {
             draw_path(&p, anchors);
@@ -198,19 +252,15 @@ pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform
             draw_path(&p, anchors);
         }
         // Path Selection's selected components show solid anchors, as in Photoshop.
-        if tool == Tool::PathSelection
-            && st.is_some_and(|s| s.doc.id == doc.id)
-            && let Some((r, path, _)) = crate::path_components::selected(app)
-        {
-            let path = match r {
-                crate::direct_select::PathRef::Work => moved(MovedPath::Work),
-                crate::direct_select::PathRef::Saved(_) => moved(MovedPath::Saved),
-                _ => None,
-            }
-            .unwrap_or(&path);
-            for k in app.ui.direct_selection.anchors.iter().filter_map(|[s, k]| path.subpaths.get(*s).and_then(|sp| sp.knots.get(*k))) {
-                draw_anchor(painter, to_scr([k.anchor.x, k.anchor.y]), true, accent);
-            }
+        if crate::path_components::component_tool(tool) && st.is_some_and(|s| s.doc.id == doc.id) {
+            draw_selected_components(app, painter, &to_scr, accent, &moved);
+        }
+        if path_selecting && st.is_some_and(|s| s.doc.id == doc.id) {
+            draw_component_hover(app, painter, &to_scr, accent);
+        }
+        // ⌥ 드래그: 놓으면 생길 사본을 원본과 함께 보여 준다.
+        if let Some(copies) = path_selection_copies(app, doc) {
+            draw_path(&copies, anchors);
         }
         // Only over the active document, whose selected layers the box frames.
         if st.is_some_and(|s| s.doc.id == doc.id) {

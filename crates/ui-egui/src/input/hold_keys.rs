@@ -120,6 +120,17 @@ fn cmd_move_held(app: &PhotocraftApp, i: &InputState) -> bool {
     i.modifiers.command && cmd_moves(app.ui.tool) && app.ui.transform.is_none() && app.ui.text_edit.is_none()
 }
 
+/// 셰이프 도구에 ⌘(Ctrl) 를 누르고 있는 동안의 임시 도구(Photoshop): 툴바 A 그룹에서 마지막으로 고른
+/// Path Selection 또는 Direct Selection(기본 Path Selection). Free Transform·문자 편집 중에는 없음.
+pub fn shape_command_tool(app: &PhotocraftApp, mods: egui::Modifiers) -> Option<Tool> {
+    (mods.command && crate::vector_ui::is_shape_tool(app.ui.tool) && app.ui.transform.is_none() && app.ui.text_edit.is_none()).then(|| {
+        match app.ui.group_tools.iter().find(|t| matches!(t, Tool::PathSelection | Tool::DirectSelection)) {
+            Some(Tool::DirectSelection) => Tool::DirectSelection,
+            _ => Tool::PathSelection,
+        }
+    })
+}
+
 /// The Hand tool's own modifiers (#6434): ⌘ (Ctrl off the Mac) held is Zoom In, ⌥ (with or
 /// without ⌘) Zoom Out, as in Photoshop; the Modifier Keys panel's latched keys count. Not while
 /// Free Transform is open (its box keeps ⌘ for the distort handles), and a modifier pressed during

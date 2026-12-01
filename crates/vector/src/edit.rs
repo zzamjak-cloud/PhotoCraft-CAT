@@ -293,6 +293,47 @@ pub fn delete_anchor_and_segments(path: &mut Path, [s, k]: [usize; 2]) -> Result
     Ok(false)
 }
 
+/// ⌫ / Delete on several selected anchors: [`delete_anchor_and_segments`] for each, but judged on
+/// the original indices, so the order and the splits of earlier removals cannot shift later ones.
+/// A closed subpath opens at the removed anchors and every run of kept anchors between them
+/// becomes its own open subpath with the subpath's operation. A subpath
+/// with no anchor left goes. Refused (unchanged) when no anchor would remain on the whole path.
+pub fn delete_anchors(path: &mut Path, anchors: &[[usize; 2]]) -> Result<(), String> {
+    for &a in anchors {
+        knot_mut(path, a)?;
+    }
+    let mut out: Vec<Subpath> = Vec::with_capacity(path.subpaths.len());
+    for (s, sp) in path.subpaths.iter().enumerate() {
+        let gone: Vec<bool> = (0..sp.knots.len()).map(|k| anchors.contains(&[s, k])).collect();
+        let Some(first) = gone.iter().position(|g| *g) else {
+            out.push(sp.clone());
+            continue;
+        };
+        // A closed subpath starts its runs right after a removed anchor, so none wraps around.
+        let start = if sp.closed { first.saturating_add(1) } else { 0 };
+        let n = sp.knots.len();
+        let mut run: Vec<Knot> = Vec::new();
+        for i in 0..n {
+            let at = start.saturating_add(i) % n;
+            if gone.get(at).copied().unwrap_or(true) {
+                if !run.is_empty() {
+                    out.push(Subpath { closed: false, knots: std::mem::take(&mut run), op: sp.op });
+                }
+            } else if let Some(k) = sp.knots.get(at) {
+                run.push(*k);
+            }
+        }
+        if !run.is_empty() {
+            out.push(Subpath { closed: false, knots: run, op: sp.op });
+        }
+    }
+    if out.is_empty() {
+        return Err("can't delete the path's only anchor points; delete the path instead".into());
+    }
+    path.subpaths = out;
+    Ok(())
+}
+
 /// Every anchor of subpath `s` (⌥-click with Direct Selection selects the whole subpath).
 pub fn subpath_anchors(path: &Path, s: usize) -> Vec<[usize; 2]> {
     path.subpaths.get(s).map_or_else(Vec::new, |sp| (0..sp.knots.len()).map(|k| [s, k]).collect())
@@ -371,17 +412,20 @@ pub fn eval(seg: &[Point; 4], t: f64) -> Point {
 pub fn hit(path: &Path, p: Point, tol: f64, handles: &[([usize; 2], Handle)]) -> Option<Hit> {
     let nearest = |it: &mut dyn Iterator<Item = (f64, Hit)>| it.filter(|(d, _)| *d <= tol).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, h)| h);
     let knot = |r: [usize; 2]| path.subpaths.get(r[0]).and_then(|sp| sp.knots.get(r[1]));
-    let on_handle = nearest(&mut handles.iter().filter_map(|&(r, h)| {
+    let nearest_with = |it: &mut dyn Iterator<Item = (f64, Hit)>| it.filter(|(d, _)| *d <= tol).min_by(|a, b| a.0.total_cmp(&b.0));
+    let on_handle = nearest_with(&mut handles.iter().filter_map(|&(r, h)| {
         let k = knot(r)?;
         Some((dist(handle(k, h), p), Hit::Handle(r, h)))
     }));
-    if on_handle.is_some() {
-        return on_handle;
-    }
     let anchors =
         path.subpaths.iter().enumerate().flat_map(|(s, sp)| sp.knots.iter().enumerate().map(move |(k, kn)| (dist(kn.anchor, p), Hit::Anchor([s, k]))));
-    if let Some(h) = nearest(&mut anchors.into_iter()) {
-        return Some(h);
+    let on_anchor = nearest_with(&mut anchors.into_iter());
+    // 핸들이 정점 가까이 있으면(둥근 모서리, 축소 보기) 정점을 눌러도 핸들이 잡혀 선택한 정점들을
+    // 함께 옮길 수 없었다. 더 가까운 쪽을 잡고, 같으면(정점 위로 접힌 핸들) 정점을 잡는다.
+    match (on_handle, on_anchor) {
+        (Some((dh, h)), Some((da, a))) => return Some(if da <= dh { a } else { h }),
+        (Some((_, h)), None) | (None, Some((_, h))) => return Some(h),
+        (None, None) => {}
     }
     // Segments: the nearest of 64 samples, refined once around it (plenty at screen tolerances).
     const N: usize = 64;

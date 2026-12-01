@@ -822,3 +822,32 @@ fn changing_the_channel_vector_mask_target_cancels_an_owned_edit() {
     consume_stale_drag(&mut app);
     assert_eq!((work(&app), steps(&app)), (before, n));
 }
+
+/// 여러 정점을 고른 뒤 그중 하나를 끌면 모두 움직인다. 둥근 모서리처럼 핸들이 정점 바로 옆에 있어도
+/// 정점을 누르면 핸들이 아니라 정점이 잡힌다.
+#[test]
+fn dragging_one_of_several_selected_anchors_moves_them_all_even_beside_handles() {
+    for radius in [0, 10] {
+        let mut app = app(Tool::DirectSelection);
+        let id = app.run("shape.create", json!({"kind": "rect", "rect": [20, 20, 120, 80], "radii": [radius, radius, radius, radius], "fill": "#3070c0"})).unwrap()["layer"].as_u64().unwrap();
+        let knots = |app: &mut PhotocraftApp| -> Vec<[f64; 2]> {
+            let v = app.run("shape.info", json!({"layer": id})).unwrap();
+            serde_json::from_value::<Vec<serde_json::Value>>(v["path"]["subpaths"][0]["knots"].clone())
+                .unwrap()
+                .iter()
+                .map(|k| serde_json::from_value(k["anchor"].clone()).unwrap())
+                .collect()
+        };
+        let before = knots(&mut app);
+        drag(&mut app, [110.0, 5.0], [150.0, 110.0], Modifiers::NONE);
+        let picked = app.ui.direct_selection.anchors.clone();
+        assert!(picked.len() >= 2, "radius {radius}: the marquee picks the right side: {picked:?}");
+        let at = before[picked[0][1]];
+        drag(&mut app, at, [at[0] + 20.0, at[1]], Modifiers::NONE);
+        let after = knots(&mut app);
+        for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+            let dx = if picked.contains(&[0, i]) { 20.0 } else { 0.0 };
+            assert_eq!(*a, [b[0] + dx, b[1]], "radius {radius}: knot {i}");
+        }
+    }
+}

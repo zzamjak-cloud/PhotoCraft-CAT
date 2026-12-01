@@ -102,19 +102,65 @@ fn edit_path(s: &mut Session, cmd: &str, p: &Value, label: &str, f: impl FnOnce(
     Ok(json!({ "name": name, "path": path }))
 }
 
-fn move_anchors(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "path.moveAnchors";
-    let anchors: Vec<[usize; 2]> = p
-        .get("anchors")
+fn anchor_list(cmd: &str, p: &Value) -> Result<Vec<[usize; 2]>> {
+    p.get("anchors")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| bad(CMD, "`anchors` must list [subpath, knot] pairs"))?
+        .ok_or_else(|| bad(cmd, "`anchors` must list [subpath, knot] pairs"))?
         .iter()
         .map(|a| {
             let n = |i: usize| a.get(i).and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok());
-            n(0).zip(n(1)).map(|(s, k)| [s, k]).ok_or_else(|| bad(CMD, "each anchor is [subpath, knot]"))
+            n(0).zip(n(1)).map(|(s, k)| [s, k]).ok_or_else(|| bad(cmd, "each anchor is [subpath, knot]"))
         })
-        .collect::<Result<_>>()?;
+        .collect()
+}
+
+/// 여러 패스(레이어 패널에서 함께 선택한 셰이프 레이어 등)를 한 번에 고친다: 각 대상을 차례로
+/// 고치고 History 단계를 하나로 합친다. 하나라도 실패하면 앞서 고친 것까지 되돌린다.
+fn in_targets(s: &mut Session, cmd: &str, targets: &[Value], run: impl Fn(&mut Session, &Value, Vec<[usize; 2]>) -> Result<Value>) -> Result<Value> {
+    if targets.is_empty() {
+        return Err(bad(cmd, "`targets` must list {name?, layer?, typePath?, anchors}"));
+    }
+    let parsed = targets.iter().map(|t| anchor_list(cmd, t).map(|a| (t, a))).collect::<Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(parsed.len());
+    for (i, (t, anchors)) in parsed.into_iter().enumerate() {
+        match run(s, t, anchors) {
+            Ok(r) => {
+                if i > 0
+                    && let Some(st) = s.active_mut()
+                {
+                    st.history.purge_last();
+                }
+                out.push(r);
+            }
+            Err(e) => {
+                if i > 0 {
+                    s.rollback();
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(json!({ "targets": out }))
+}
+
+fn move_anchors_in_targets(s: &mut Session, p: &Value, targets: &[Value]) -> Result<Value> {
+    const CMD: &str = "path.moveAnchors";
+    let d = offset(CMD, p)?;
+    let label = step_name(CMD, p, "Drag Anchor Points", "Drag Path")?;
+    in_targets(s, CMD, targets, |s, t, anchors| edit_path(s, CMD, t, label, |path| edit::move_anchors(path, &anchors, d)))
+}
+
+fn move_anchors(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "path.moveAnchors";
+    if let Some(targets) = p.get("targets") {
+        if p.get("coalesce").is_some_and(|c| !c.is_null()) {
+            return Err(bad(CMD, "`targets` cannot be combined with `coalesce`"));
+        }
+        let targets = targets.as_array().ok_or_else(|| bad(CMD, "`targets` must be a list"))?;
+        return move_anchors_in_targets(s, p, targets);
+    }
+    let anchors = anchor_list(CMD, p)?;
     let d = offset(CMD, p)?;
     let label = step_name(CMD, p, "Drag Anchor Points", "Drag Path")?;
     if p.get("curvature").and_then(Value::as_bool).unwrap_or(false) {
@@ -207,6 +253,18 @@ fn delete_anchor(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(r)
 }
 
+/// ⌫/Delete on selected anchors (Direct Selection): every selected anchor and its segments go, one
+/// History step; `targets` does the same on several shape layers' paths (all or nothing).
+fn delete_anchors(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "path.deleteAnchors";
+    if let Some(targets) = p.get("targets") {
+        let targets = targets.as_array().ok_or_else(|| bad(CMD, "`targets` must be a list"))?;
+        return in_targets(s, CMD, targets, |s, t, anchors| edit_path(s, CMD, t, "Delete Selection", |path| edit::delete_anchors(path, &anchors)));
+    }
+    let anchors = anchor_list(CMD, p)?;
+    edit_path(s, CMD, p, "Delete Selection", |path| edit::delete_anchors(path, &anchors))
+}
+
 /// Merge Shape Components on a path (the Pen's and Path Selection's Path Operations menu): the
 /// components' operations are baked into plain combined outlines, as for a shape layer.
 fn merge_components(s: &mut Session, p: &Value) -> Result<Value> {
@@ -271,6 +329,150 @@ fn set_operation(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// `components`: 서브패스 인덱스 목록. 각 인덱스를 담은 컴포넌트(Join 으로 이어진 서브패스 포함)
+/// 범위로 바꿔 시작 순으로 중복 없이 돌려준다.
+fn component_ranges(path: &Path, indices: &[usize]) -> std::result::Result<Vec<std::ops::Range<usize>>, String> {
+    let components = path.components();
+    let mut out: Vec<std::ops::Range<usize>> = Vec::with_capacity(indices.len());
+    for i in indices {
+        let c = components.iter().find(|c| c.contains(i)).ok_or_else(|| format!("no subpath {i} (the path has {})", path.subpaths.len()))?;
+        if !out.iter().any(|o| o.start == c.start) {
+            out.push(c.clone());
+        }
+    }
+    out.sort_unstable_by_key(|c| c.start);
+    Ok(out)
+}
+
+fn component_indices(cmd: &str, p: &Value) -> Result<Vec<usize>> {
+    p.get("components")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| bad(cmd, "`components` must list subpath indices"))?
+        .iter()
+        .map(|v| v.as_u64().and_then(|i| usize::try_from(i).ok()).ok_or_else(|| bad(cmd, "each component is a subpath index")))
+        .collect()
+}
+
+/// `subpaths` 를 `d` 만큼 옮겨 `path` 끝에 붙이고, 붙인 컴포넌트의 첫 서브패스 인덱스를 돌려준다.
+/// 각 컴포넌트 머리의 연산은 그려지던 대로(`effective_op`) 두되 Join 은 Combine 으로 바꾼다:
+/// 그대로 두면 사본이 앞 컴포넌트에 합쳐진다.
+fn append_components(path: &mut Path, copies: Vec<(PathOp, Vec<photocraft_doc::vector::Subpath>)>, d: [f64; 2]) -> Vec<usize> {
+    let mut heads = Vec::with_capacity(copies.len());
+    for (op, subpaths) in copies {
+        heads.push(path.subpaths.len());
+        for (j, mut sp) in subpaths.into_iter().enumerate() {
+            for k in &mut sp.knots {
+                for q in [&mut k.anchor, &mut k.in_ctrl, &mut k.out_ctrl] {
+                    q.x += d[0];
+                    q.y += d[1];
+                }
+            }
+            if j == 0 {
+                sp.op = if op == PathOp::Join { PathOp::Combine } else { op };
+            }
+            path.subpaths.push(sp);
+        }
+    }
+    heads
+}
+
+fn move_or_zero(cmd: &str, p: &Value) -> Result<[f64; 2]> {
+    if p.get("move").is_some() { offset(cmd, p) } else { Ok([0.0, 0.0]) }
+}
+
+fn with_heads(mut r: Value, heads: Vec<usize>) -> Value {
+    if let Some(o) = r.as_object_mut() {
+        o.insert("components".into(), json!(heads));
+    }
+    r
+}
+
+/// Path Selection 의 ⌥ 드래그: 선택한 컴포넌트의 사본을 `move` 만큼 옮겨 패스 끝에 붙인다(한 단계).
+fn duplicate_components(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "path.duplicateComponents";
+    let indices = component_indices(CMD, p)?;
+    let d = move_or_zero(CMD, p)?;
+    let mut heads = Vec::new();
+    let r = edit_path(s, CMD, p, "Duplicate Path", |path| {
+        let copies = component_ranges(path, &indices)?
+            .into_iter()
+            .map(|c| (path.effective_op(c.start), path.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default()))
+            .collect();
+        heads = append_components(path, copies, d);
+        Ok(())
+    })?;
+    Ok(with_heads(r, heads))
+}
+
+/// 복사해 둔 컴포넌트(`path`, 압축 JSON)를 대상 패스 끝에 붙인다(제자리 붙여넣기, 한 단계).
+fn paste_components(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "path.pasteComponents";
+    let src = crate::vector_cmds::parse_path(p.get("path").ok_or_else(|| bad(CMD, "missing `path`"))?).map_err(|e| bad(CMD, e))?;
+    if src.subpaths.is_empty() || src.subpaths.iter().any(|sp| sp.knots.is_empty() || sp.knots.iter().any(|k| !finite([k.anchor.x, k.anchor.y]))) {
+        return Err(bad(CMD, "`path` must have subpaths with finite anchors"));
+    }
+    let d = move_or_zero(CMD, p)?;
+    let copies = src.components().into_iter().map(|c| (src.effective_op(c.start), src.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default())).collect();
+    let mut heads = Vec::new();
+    let r = edit_path(s, CMD, p, "Paste", |path| {
+        heads = append_components(path, copies, d);
+        Ok(())
+    })?;
+    Ok(with_heads(r, heads))
+}
+
+/// Path Selection 의 Delete: 선택한 컴포넌트를 지운다(한 단계). 모두 지우는 것은 `path.deleteAnchor`
+/// 와 같은 규칙: 저장된 패스만 비울 수 있고 Work Path·셰이프·벡터 마스크·Type Path 는 거부한다
+/// (셰이프 레이어 전체 삭제는 레이어 삭제의 몫).
+fn delete_components(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "path.deleteComponents";
+    let indices = component_indices(CMD, p)?;
+    let saved = p.get("name").and_then(Value::as_str).is_some_and(|n| n != "layer" && !crate::vector_cmds::is_work(Some(n)));
+    edit_path(s, CMD, p, "Delete Path", |path| {
+        let ranges = component_ranges(path, &indices)?;
+        let removed: usize = ranges.iter().map(ExactSizeIterator::len).sum();
+        if removed >= path.subpaths.len() && !saved {
+            return Err("deleting every component would leave the path empty".into());
+        }
+        for c in ranges.into_iter().rev() {
+            path.subpaths.drain(c);
+        }
+        Ok(())
+    })
+}
+
+/// Path Selection 으로 컴포넌트를 고른 셰이프 레이어의 ⌘J(Layer Via Copy): 그 컴포넌트만 담은
+/// 새 셰이프 레이어를 원본 바로 위에 만들고 활성화한다(칠·획·효과는 원본 그대로, 원본은 불변,
+/// 한 단계). 셰이프 레이어만 받는다.
+fn components_to_new_layer(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "path.componentsToNewLayer";
+    let indices = component_indices(CMD, p)?;
+    let id = layer_id(s, p)?;
+    let nid = s.edit("Layer Via Copy", |doc, active| {
+        let src = doc.layer(id).ok_or(crate::EngineError::NoLayer(id))?;
+        let LayerContent::Shape(sh) = &src.content else { return Err(bad(CMD, format!("layer {} is not a shape layer", id.0))) };
+        let ranges = component_ranges(&sh.path, &indices).map_err(|e| bad(CMD, e))?;
+        let copies = ranges.into_iter().map(|c| (sh.path.effective_op(c.start), sh.path.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default())).collect();
+        let mut dup = src.duplicate();
+        dup.name = doc.copy_name(&src.name);
+        dup.locks = Default::default();
+        if let LayerContent::Shape(sh) = &mut dup.content {
+            sh.path.subpaths.clear();
+            append_components(&mut sh.path, copies, [0.0, 0.0]);
+            sh.live = None;
+            sh.psd_raw = None;
+            crate::vector_cmds::refresh_shape(doc, sh);
+        }
+        let nid = doc.insert_above(Some(id), dup);
+        // Layer Via Copy 처럼 사본은 원본의 링크 그룹에 들어간다.
+        crate::layer_multi_cmds::relink_copies(doc, &[nid])?;
+        *active = Some(nid);
+        Ok(nid)
+    })?;
+    Ok(json!({"layer": nid.0}))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     const TARGET: &str = r#""name":str|"work"|"layer"="work","layer":id? (with "layer": a shape layer's path, a vector mask, or else type on a path's Type Path),"typePath":bool=false (with "layer": the Type Path even when the type layer has a vector mask)"#;
     let spec = |id: &'static str, label: &'static str, params: String, run: fn(&mut Session, &Value) -> Result<Value>| CommandSpec {
@@ -284,7 +486,7 @@ pub fn specs() -> Vec<CommandSpec> {
         journal: true,
     };
     vec![
-        spec("path.moveAnchors", "Drag Anchor Points", r#""anchors":[[subpath,knot],…],"move":[dx,dy],"curvature":bool=false (anchors move with their handles; Direct Selection drag. curvature = the Curvature Pen's drag: every smooth knot of the touched subpaths gets its handles recomputed so the curve flows through the anchors),"stepName":"Drag Path"? (History step name; the Convert Point tool sends it when it drags a whole path; default "Drag Anchor Points"; any other value is refused)"#.into(), move_anchors),
+        spec("path.moveAnchors", "Drag Anchor Points", r#""anchors":[[subpath,knot],…],"move":[dx,dy],"targets":[{"name"?,"layer"?,"typePath"?,"anchors":[[subpath,knot],…]},…]? (several paths at once, e.g. the shape layers selected together: each target's anchors move, one History step, all or nothing; replaces the top-level target and anchors),"curvature":bool=false (anchors move with their handles; Direct Selection drag. curvature = the Curvature Pen's drag: every smooth knot of the touched subpaths gets its handles recomputed so the curve flows through the anchors),"stepName":"Drag Path"? (History step name; the Convert Point tool sends it when it drags a whole path; default "Drag Anchor Points"; any other value is refused)"#.into(), move_anchors),
         spec(
             "path.moveHandle",
             "Drag Direction Point",
@@ -316,6 +518,12 @@ pub fn specs() -> Vec<CommandSpec> {
             delete_anchor,
         ),
         spec(
+            "path.deleteAnchors",
+            "Delete Selection",
+            r#""anchors":[[subpath,knot],…],"targets":[{"name"?,"layer"?,"typePath"?,"anchors":[[subpath,knot],…]},…]? (several paths at once: one History step, all or nothing; replaces the top-level target and anchors) (⌫/Delete on the anchors selected with Direct Selection: each anchor and its two segments go, so a closed subpath opens there and an open one splits; refused when no anchor would remain)"#.into(),
+            delete_anchors,
+        ),
+        spec(
             "path.mergeShapeComponents",
             "Merge Shape Components",
             r#""tolerance":px=0.1 (bakes the components' path operations into plain combined outlines, traced from the exact coverage)"#.into(),
@@ -327,6 +535,34 @@ pub fn specs() -> Vec<CommandSpec> {
             r#""subpaths":[i,…],"op":"combine|subtract|intersect|exclude" (the shape components holding these subpaths take the operation; the first component always combines and keeps its own; the Path Operations menu with components selected)"#.into(),
             set_operation,
         ),
+        spec(
+            "path.duplicateComponents",
+            "Duplicate Path",
+            r#""components":[i,…] (subpath indices; the shape components holding them are copied),"move":[dx,dy]=[0,0] (Path Selection's ⌥-drag: the copies are appended, moved by this offset, each keeping the operation it draws with) (the result also has components:[first subpath of each copy])"#.into(),
+            duplicate_components,
+        ),
+        spec(
+            "path.pasteComponents",
+            "Paste",
+            r#""path":{subpaths:[…]} (compact form; its components are appended, moved by "move", each keeping the operation it draws with),"move":[dx,dy]=[0,0] (Path Selection's ⌘V of copied path components) (the result also has components:[first subpath of each pasted component])"#.into(),
+            paste_components,
+        ),
+        spec(
+            "path.deleteComponents",
+            "Delete Path",
+            r#""components":[i,…] (subpath indices; the shape components holding them are removed; removing every component empties a saved path and is refused elsewhere) (Path Selection's ⌫/Delete)"#.into(),
+            delete_components,
+        ),
+        CommandSpec {
+            id: "path.componentsToNewLayer",
+            label: "Layer Via Copy",
+            menu: &[],
+            shortcut: None,
+            params: r#"{"layer":id? (a shape layer; default the active layer),"components":[i,…] (subpath indices; the shape components holding them)} → {layer} (Path Selection's ⌘J: a new shape layer right above with only these components, the same fill, stroke and effects, made active; the source is unchanged)"#,
+            enabled: has_doc,
+            run: components_to_new_layer,
+            journal: true,
+        },
     ]
 }
 
@@ -543,6 +779,20 @@ mod tests {
         let steps = s.active().unwrap().history.entries().len();
         let e = s.execute("path.deleteAnchor", json!({"name": "layer", "layer": id, "subpath": 0, "knot": 0})).unwrap_err();
         assert!(e.to_string().contains("only anchor"), "{e}");
+        assert_eq!(s.active().unwrap().history.entries().len(), steps);
+    }
+
+    /// `targets` 와 `coalesce` 를 함께 보내면 거부하고 아무것도 바꾸지 않는다.
+    #[test]
+    fn targets_with_coalesce_is_refused() {
+        let mut s = session();
+        let a = s.execute("shape.create", json!({"kind": "rect", "rect": [10, 10, 20, 20]})).unwrap()["layer"].as_u64().unwrap();
+        let before = shape_path(&s, a);
+        let steps = s.active().unwrap().history.entries().len();
+        let targets = json!([{"name": "layer", "layer": a, "anchors": [[0, 0]]}]);
+        let e = s.execute("path.moveAnchors", json!({"targets": targets, "move": [3, 4], "coalesce": "drag-1"})).unwrap_err();
+        assert!(e.to_string().contains("coalesce"), "{e}");
+        assert_eq!(shape_path(&s, a), before);
         assert_eq!(s.active().unwrap().history.entries().len(), steps);
     }
 
@@ -791,6 +1041,165 @@ mod tests {
             assert!(s.execute(id, p.clone()).is_err(), "{id} {p}");
         }
         assert_eq!(s.active().unwrap().history.entries().len(), steps);
+    }
+
+    /// 여러 셰이프 레이어의 앵커를 한 단계로 옮기고, 하나가 실패하면 모두 되돌린다.
+    #[test]
+    fn anchors_of_several_layers_move_in_one_step() {
+        let mut s = session();
+        let a = s.execute("shape.create", json!({"kind": "rect", "rect": [10, 10, 20, 20]})).unwrap()["layer"].as_u64().unwrap();
+        let b = s.execute("shape.create", json!({"kind": "rect", "rect": [50, 50, 20, 20]})).unwrap()["layer"].as_u64().unwrap();
+        let (pa, pb) = (shape_path(&s, a), shape_path(&s, b));
+        let steps = s.active().unwrap().history.entries().len();
+        let targets = json!([{"name": "layer", "layer": a, "anchors": [[0, 0]]}, {"name": "layer", "layer": b, "anchors": [[0, 1], [0, 2]]}]);
+        let r = s.execute("path.moveAnchors", json!({"targets": targets, "move": [3, 4]})).unwrap();
+        assert_eq!(r["targets"].as_array().map(Vec::len), Some(2));
+        let (qa, qb) = (shape_path(&s, a), shape_path(&s, b));
+        assert_eq!((qa.subpaths[0].knots[0].anchor.x, qa.subpaths[0].knots[0].anchor.y), (pa.subpaths[0].knots[0].anchor.x + 3.0, pa.subpaths[0].knots[0].anchor.y + 4.0));
+        assert_eq!(qa.subpaths[0].knots[1].anchor, pa.subpaths[0].knots[1].anchor);
+        assert_eq!(qb.subpaths[0].knots[2].anchor.x, pb.subpaths[0].knots[2].anchor.x + 3.0);
+        assert_eq!(s.active().unwrap().history.entries().len(), steps + 1);
+        assert!(s.undo());
+        assert_eq!((shape_path(&s, a), shape_path(&s, b)), (pa.clone(), pb.clone()));
+        // 두 번째 대상이 틀리면(없는 앵커) 첫 대상도 남지 않는다.
+        let bad = json!([{"name": "layer", "layer": a, "anchors": [[0, 0]]}, {"name": "layer", "layer": b, "anchors": [[0, 9]]}]);
+        assert!(s.execute("path.moveAnchors", json!({"targets": bad, "move": [3, 4]})).is_err());
+        assert_eq!((shape_path(&s, a), shape_path(&s, b)), (pa, pb));
+        assert_eq!(s.active().unwrap().history.entries().len(), steps);
+    }
+
+    /// 선택한 앵커를 한 단계로 지운다: 닫힌 서브패스는 열리고, 모두 지우면 거부한다.
+    #[test]
+    fn selected_anchors_delete_in_one_undoable_step() {
+        let mut s = session();
+        let a = s.execute("shape.create", json!({"kind": "rect", "rect": [10, 10, 20, 20]})).unwrap()["layer"].as_u64().unwrap();
+        let b = s.execute("shape.create", json!({"kind": "rect", "rect": [50, 50, 20, 20]})).unwrap()["layer"].as_u64().unwrap();
+        let (pa, pb) = (shape_path(&s, a), shape_path(&s, b));
+        let steps = s.active().unwrap().history.entries().len();
+        s.execute("path.deleteAnchors", json!({"name": "layer", "layer": a, "anchors": [[0, 0], [0, 2]]})).unwrap();
+        let q = shape_path(&s, a);
+        assert_eq!(q.subpaths.len(), 2, "two kept anchors are not neighbours: two open pieces");
+        assert!(q.subpaths.iter().all(|sp| !sp.closed && sp.knots.len() == 1));
+        assert_eq!(s.active().unwrap().history.entries().len(), steps + 1);
+        assert!(s.undo());
+        assert_eq!(shape_path(&s, a), pa);
+        let all = json!({"name": "layer", "layer": a, "anchors": [[0, 0], [0, 1], [0, 2], [0, 3]]});
+        assert!(s.execute("path.deleteAnchors", all).is_err());
+        assert_eq!(shape_path(&s, a), pa);
+        let targets = json!([{"name": "layer", "layer": a, "anchors": [[0, 1]]}, {"name": "layer", "layer": b, "anchors": [[0, 3]]}]);
+        s.execute("path.deleteAnchors", json!({"targets": targets})).unwrap();
+        assert_eq!((shape_path(&s, a).subpaths[0].knots.len(), shape_path(&s, b).subpaths[0].knots.len()), (3, 3));
+        assert_eq!(s.active().unwrap().history.entries().len(), steps + 1);
+        assert!(s.undo());
+        assert_eq!((shape_path(&s, a), shape_path(&s, b)), (pa, pb));
+    }
+
+    /// 셰이프 레이어: 사각형 A 와, Join 서브패스가 붙은 사각형 B(빼기) 두 컴포넌트.
+    fn two_component_shape(s: &mut Session) -> u64 {
+        let id = s.execute("shape.create", json!({"kind": "rect", "rect": [10, 10, 30, 30], "fill": "#ff0000"})).unwrap()["layer"].as_u64().unwrap();
+        let b = json!({"subpaths": [
+            {"closed": true, "knots": [[10, 10], [40, 10], [40, 40], [10, 40]]},
+            {"closed": true, "op": "subtract", "knots": [[60, 10], [90, 10], [90, 40], [60, 40]]},
+            {"closed": true, "op": "join", "knots": [[70, 20], [70, 30], [80, 30], [80, 20]]},
+        ]});
+        s.execute("shape.edit", json!({"layer": id, "path": b})).unwrap();
+        id
+    }
+
+    fn shape_path(s: &Session, id: u64) -> photocraft_doc::Path {
+        match &s.active().unwrap().doc.layer(LayerId(id)).unwrap().content {
+            photocraft_doc::LayerContent::Shape(sh) => sh.path.clone(),
+            _ => panic!("shape"),
+        }
+    }
+
+    /// 컴포넌트 복제: Join 서브패스까지 통째로, 그려지던 연산으로 옮겨 붙이고 한 단계로 되돌린다.
+    #[test]
+    fn duplicate_components_appends_moved_copies_in_one_step() {
+        let mut s = session();
+        let id = two_component_shape(&mut s);
+        let before = shape_path(&s, id);
+        let steps = s.active().unwrap().history.entries().len();
+        let r = s.execute("path.duplicateComponents", json!({"name": "layer", "layer": id, "components": [2, 0], "move": [5, 50]})).unwrap();
+        assert_eq!(r["components"], json!([3, 4]));
+        let p = shape_path(&s, id);
+        assert_eq!(p.subpaths.len(), 6);
+        assert_eq!(p.components().len(), 4);
+        assert_eq!(p.subpaths[..3], before.subpaths[..], "originals stay");
+        let ops: Vec<_> = p.subpaths[3..].iter().map(|sp| sp.op).collect();
+        assert_eq!(ops, [PathOp::Combine, PathOp::Subtract, PathOp::Join]);
+        assert_eq!((p.subpaths[4].knots[0].anchor.x, p.subpaths[4].knots[0].anchor.y), (65.0, 60.0));
+        assert_eq!(s.active().unwrap().history.entries().len(), steps + 1);
+        assert_eq!(s.active().unwrap().history.undo_label(), Some("Duplicate Path"));
+        assert!(s.undo());
+        assert_eq!(shape_path(&s, id), before);
+    }
+
+    /// 컴포넌트 삭제: Join 서브패스도 함께 지우고, 모두 지우는 것은 셰이프·Work Path 에서 거부,
+    /// 저장된 패스는 비운다.
+    #[test]
+    fn delete_components_removes_whole_components() {
+        let mut s = session();
+        let id = two_component_shape(&mut s);
+        let before = shape_path(&s, id);
+        s.execute("path.deleteComponents", json!({"name": "layer", "layer": id, "components": [2]})).unwrap();
+        assert_eq!(shape_path(&s, id).subpaths, before.subpaths[..1]);
+        assert_eq!(s.active().unwrap().history.undo_label(), Some("Delete Path"));
+        assert!(s.undo());
+        assert_eq!(shape_path(&s, id), before);
+        let steps = s.active().unwrap().history.entries().len();
+        assert!(s.execute("path.deleteComponents", json!({"name": "layer", "layer": id, "components": [0, 1]})).is_err());
+        assert!(s.execute("path.deleteComponents", json!({"name": "layer", "layer": id, "components": [9]})).is_err());
+        s.execute("path.set", json!({"path": square()})).unwrap();
+        let steps_work = s.active().unwrap().history.entries().len();
+        assert!(s.execute("path.deleteComponents", json!({"components": [0]})).is_err(), "the Work Path is not emptied");
+        assert_eq!(s.active().unwrap().history.entries().len(), steps_work);
+        assert!(steps_work > steps);
+        s.execute("path.set", json!({"name": "Saved", "path": square()})).unwrap();
+        s.execute("path.deleteComponents", json!({"name": "Saved", "components": [0]})).unwrap();
+    }
+
+    /// 붙여넣기: 복사한 컴포넌트를 제자리에 붙이고, 첫 컴포넌트의 연산은 Combine 으로 붙는다.
+    #[test]
+    fn paste_components_appends_in_place() {
+        let mut s = session();
+        let id = two_component_shape(&mut s);
+        let clip = json!({"subpaths": [{"closed": true, "op": "subtract", "knots": [[0, 0], [5, 0], [5, 5]]}, {"closed": true, "op": "join", "knots": [[1, 1], [2, 1], [2, 2]]}]});
+        let r = s.execute("path.pasteComponents", json!({"name": "layer", "layer": id, "path": clip})).unwrap();
+        assert_eq!(r["components"], json!([3]));
+        let p = shape_path(&s, id);
+        assert_eq!((p.subpaths.len(), p.subpaths[3].op, p.subpaths[4].op), (5, PathOp::Combine, PathOp::Join));
+        assert_eq!(p.subpaths[3].knots[1].anchor.x, 5.0);
+        assert_eq!(s.active().unwrap().history.undo_label(), Some("Paste"));
+        assert!(s.execute("path.pasteComponents", json!({"name": "layer", "layer": id, "path": {"subpaths": []}})).is_err());
+    }
+
+    /// ⌘J: 고른 컴포넌트만 담은 새 셰이프 레이어가 원본 바로 위에 생기고 활성화된다(원본 불변, 한 단계).
+    #[test]
+    fn components_to_new_layer_copies_into_a_layer_above() {
+        let mut s = session();
+        let id = two_component_shape(&mut s);
+        let before = shape_path(&s, id);
+        let n = s.active().unwrap().doc.layers.len();
+        let steps = s.active().unwrap().history.entries().len();
+        let r = s.execute("path.componentsToNewLayer", json!({"layer": id, "components": [1]})).unwrap();
+        let nid = r["layer"].as_u64().unwrap();
+        let st = s.active().unwrap();
+        assert_eq!((st.doc.layers.len(), st.active_layer, st.history.entries().len()), (n + 1, Some(LayerId(nid)), steps + 1));
+        let ids: Vec<u64> = st.doc.layers.iter().map(|l| l.id.0).collect();
+        let at = ids.iter().position(|i| *i == id).unwrap();
+        assert_eq!(ids.get(at + 1), Some(&nid), "right above the source");
+        let p = shape_path(&s, nid);
+        assert_eq!(p.subpaths.len(), 2, "the component with its joined subpath");
+        assert_eq!((p.subpaths[0].op, p.subpaths[1].op), (PathOp::Subtract, PathOp::Join));
+        assert_eq!(shape_path(&s, id), before, "the source is unchanged");
+        let photocraft_doc::LayerContent::Shape(sh) = &s.active().unwrap().doc.layer(LayerId(nid)).unwrap().content else { panic!("shape") };
+        assert!(sh.cache.is_some());
+        assert!(s.undo());
+        assert_eq!(s.active().unwrap().doc.layers.len(), n);
+        s.execute("path.set", json!({"path": square()})).unwrap();
+        let bg = s.active().unwrap().doc.layers[0].id.0;
+        assert!(s.execute("path.componentsToNewLayer", json!({"layer": bg, "components": [0]})).is_err());
     }
 }
 

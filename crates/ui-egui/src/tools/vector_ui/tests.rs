@@ -1492,6 +1492,7 @@ fn shape_options_bar_edits_the_selected_shape() {
         }
     };
     assert!(shape(&app).0.is_some() && shape(&app).1.is_none());
+    let defaults = (app.ui.tool_options.shape_fill, app.ui.tool_options.stroke_width);
     let mut h = egui_kittest::Harness::builder().with_size(vec2(1100.0, 48.0)).build_ui_state(
         |ui, app: &mut PhotocraftApp| {
             if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
@@ -1528,7 +1529,8 @@ fn shape_options_bar_edits_the_selected_shape() {
     // Fill off.
     click_fill(&mut h);
     assert_eq!(shape(h.state()).0, None, "unchecking Fill removed the shape's fill");
-    assert!(!h.state().ui.tool_options.shape_fill, "and the next shape has none either");
+    assert!(h.state().ui.tool_options.shape_fill, "the next shape's default fill is unchanged");
+    assert_eq!(h.state().ui.tool_options.stroke_width, defaults.1, "and so is its default stroke width");
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert!(shape(h.state()).0.is_some());
     // No shape selected: no edit.

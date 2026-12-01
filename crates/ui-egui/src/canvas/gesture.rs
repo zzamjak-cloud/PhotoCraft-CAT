@@ -345,6 +345,17 @@ pub fn polygon_replaces_selection(app: &PhotocraftApp) -> bool {
     (!app.ui.polygon.is_empty() && app.ui.polygon_mode == "replace") || crate::magnetic_lasso_ui::replaces_selection(app)
 }
 
+/// 새 선택 모드의 사각/타원 마키를 드래그하는 중이면 놓을 때 바뀔 기존 선택을 숨긴다(Photoshop 동작).
+/// 클릭 판정 거리 안이면 아직 숨기지 않는다.
+pub fn marquee_replaces_selection(app: &PhotocraftApp) -> bool {
+    app.drag.as_ref().is_some_and(|d| {
+        matches!(d.tool, Tool::RectMarquee | Tool::EllipseMarquee)
+            && d.sel_move.is_none()
+            && selection_mode(app, d.modifiers) == "replace"
+            && marquee_preview_px(&app.ui.tool_options, d, app.point_zoom()).is_some()
+    })
+}
+
 /// Close the polygonal lasso and make the selection in the mode it started in.
 pub fn commit_polygon(app: &mut PhotocraftApp) {
     polygon_cancel_stale(app);

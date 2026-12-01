@@ -36,11 +36,13 @@ fn target(app: &PhotocraftApp) -> Option<(PathRef, Path)> {
 /// nothing selected, a selection on a path that is not an active one any more, or a tool other
 /// than Path Selection (the only one that shows it, so the only one that acts on it).
 pub(crate) fn selected(app: &PhotocraftApp) -> Option<(PathRef, Path, Vec<usize>)> {
-    if app.ui.tool != Tool::PathSelection {
+    if !component_tool(app.ui.tool) {
         return None;
     }
     let sel = &app.ui.direct_selection;
-    if !crate::direct_select::still_valid(app, sel) {
+    // 서명은 `select_components`(Path Selection)만 남긴다. Direct Selection 이 고른 앵커는 서명이 없어
+    // ⌘ 를 떼고 도구가 셰이프 도구로 돌아와도 컴포넌트 선택으로 취급하지 않는다.
+    if sel.signature.is_none() || !crate::direct_select::still_valid(app, sel) {
         return None;
     }
     let r = sel.target.filter(|r| *r != PathRef::Pen)?;
@@ -50,6 +52,33 @@ pub(crate) fn selected(app: &PhotocraftApp) -> Option<(PathRef, Path, Vec<usize>
     heads.sort_unstable();
     heads.dedup();
     (!heads.is_empty()).then_some((r, path, heads))
+}
+
+/// 컴포넌트 선택을 보여 주고 다루는 도구: Path Selection, 그리고 ⌘ 를 누르면 Path Selection 이 되는
+/// 셰이프 도구(⌘ 를 떼도 그 선택이 남아 ⌘J·Delete·⌘C 가 듣는다, Photoshop).
+pub(crate) fn component_tool(tool: Tool) -> bool {
+    tool == Tool::PathSelection || crate::vector_ui::is_shape_tool(tool)
+}
+
+/// Path Selection 이 지금 포인터를 받는가: 그 도구, 또는 셰이프 도구 + ⌘ 의 임시 Path Selection.
+pub(crate) fn path_selecting(app: &PhotocraftApp, mods: egui::Modifiers) -> bool {
+    app.ui.tool == Tool::PathSelection || crate::hold_keys::shape_command_tool(app, mods) == Some(Tool::PathSelection)
+}
+
+/// 포인터 아래 컴포넌트(Photoshop 의 호버 윤곽): 누르면 선택될 셰이프 레이어의 컴포넌트, 없으면
+/// 대상 패스의 것. 그 서브패스만 담은 패스.
+pub(crate) fn hovered(app: &PhotocraftApp, at: [f64; 2]) -> Option<Path> {
+    let tol = 6.0 / f64::from(app.point_zoom().max(0.01));
+    let st = app.session.active()?;
+    let picked = crate::vector_ui::pick_shape_at(&st.doc, at, tol).and_then(|id| match &st.doc.layer(id)?.content {
+        photocraft_doc::LayerContent::Shape(sh) => Some(sh.path.clone()),
+        _ => None,
+    });
+    let path = picked.or_else(|| target(app).map(|(_, p)| p))?;
+    let c = component_at(&path, at, tol)?;
+    let mut out = Path::new(path.subpaths.get(c).map(<[_]>::to_vec).unwrap_or_default());
+    out.fill_rule = path.fill_rule;
+    Some(out)
 }
 
 /// The operation every selected component has, for the menu's icon; `None` when they differ.
@@ -182,8 +211,13 @@ pub(crate) fn press(app: &mut PhotocraftApp, at: [f64; 2], shift: bool) {
         (false, true) => current,
         (false, false) => vec![hit.start],
     };
-    let components = path.components();
-    let anchors = components
+    select_components(app, r, &path, &heads);
+}
+
+/// `path` 에서 첫 서브패스가 `heads` 인 컴포넌트들을 선택한다(그 모든 앵커). 없으면 선택 해제.
+fn select_components(app: &mut PhotocraftApp, r: PathRef, path: &Path, heads: &[usize]) {
+    let anchors = path
+        .components()
         .iter()
         .filter(|c| heads.contains(&c.start))
         .flat_map(|c| c.clone())
@@ -196,10 +230,200 @@ pub(crate) fn press(app: &mut PhotocraftApp, at: [f64; 2], shift: bool) {
             target: Some(r),
             anchors,
             owner: crate::direct_select::Owner::current(app),
-            signature: Some(selection_signature(&path)),
+            signature: Some(selection_signature(path)),
             ..Default::default()
         }
     };
+}
+
+/// ⌥ 를 누르고 시작한 Path Selection 드래그인가: 놓으면 옮기지 않고 사본을 만든다.
+pub(crate) fn duplicating(app: &PhotocraftApp) -> bool {
+    component_tool(app.ui.tool) && app.ui.direct_selection.duplicate
+}
+
+/// 편집 대상 패스에서 선택한 컴포넌트와 그 첫 서브패스들.
+fn selected_on_target(app: &PhotocraftApp) -> Option<(PathRef, Path, Vec<usize>)> {
+    selected(app).filter(|(r, ..)| target(app).map(|(t, _)| t) == Some(*r))
+}
+
+/// `command` 를 실행하고, 그 뒤 패스에서 `before` 개수 이후에 새로 생긴 컴포넌트를 선택한다
+/// (사본·붙여넣은 것이 새 선택). `app.run` 결과의 인덱스 대신 패스를 직접 비교한다.
+fn add_and_select(app: &mut PhotocraftApp, r: PathRef, before: usize, command: &str, params: serde_json::Value) -> Result<(), String> {
+    app.run(command, params)?;
+    let Some(path) = crate::direct_select::path_of(app, &r).map(std::borrow::Cow::into_owned) else { return Ok(()) };
+    let heads: Vec<usize> = path.components().into_iter().map(|c| c.start).filter(|h| *h >= before).collect();
+    select_components(app, r, &path, &heads);
+    Ok(())
+}
+
+/// ⌥ 드래그를 놓을 때: 선택한 컴포넌트의 사본을 `d` 만큼 옮겨 같은 패스에 붙이고 사본을 선택한다
+/// (한 History 단계). ⌥ 드래그가 아니거나 선택이 없으면 `None`.
+pub(crate) fn duplicate_selected(app: &mut PhotocraftApp, d: [f64; 2]) -> Option<Result<(), String>> {
+    if !duplicating(app) {
+        return None;
+    }
+    let (r, path, heads) = selected_on_target(app)?;
+    let mut params = r.params(app);
+    params["components"] = json!(heads);
+    params["move"] = json!(d);
+    Some(add_and_select(app, r, path.subpaths.len(), "path.duplicateComponents", params))
+}
+
+/// 선택한 컴포넌트의 서브패스만 담은 패스(복사·미리보기용). 각 머리의 연산은 그려지던 대로.
+fn selected_subpaths(path: &Path, heads: &[usize]) -> Path {
+    let mut out = Path::new(Vec::new());
+    out.fill_rule = path.fill_rule;
+    for c in path.components().into_iter().filter(|c| heads.contains(&c.start)) {
+        let op = path.effective_op(c.start);
+        for (j, sp) in path.subpaths.get(c).unwrap_or_default().iter().enumerate() {
+            let mut sp = sp.clone();
+            if j == 0 {
+                sp.op = op;
+            }
+            out.subpaths.push(sp);
+        }
+    }
+    out
+}
+
+/// ⌥ 드래그 중 미리보기: `d` 만큼 옮겨진 사본(원본은 제자리).
+pub(crate) fn duplicate_preview(app: &PhotocraftApp, d: [f64; 2]) -> Option<Path> {
+    if !duplicating(app) {
+        return None;
+    }
+    let (_, path, heads) = selected_on_target(app)?;
+    Some(selected_subpaths(&path, &heads).transform(&photocraft_geom::Affine::translate(d[0], d[1])))
+}
+
+/// ⌫/Delete: 선택한 컴포넌트를 지우고 선택을 해제한다(한 단계). 모든 컴포넌트가 선택됐으면
+/// `None`: 기존 경로(Work Path 삭제, 레이어 삭제)가 처리한다.
+pub(crate) fn delete_selected(app: &mut PhotocraftApp) -> Option<Result<(), String>> {
+    let (r, path, heads) = selected_on_target(app)?;
+    if heads.len() >= path.components().len() {
+        return None;
+    }
+    let mut params = r.params(app);
+    params["components"] = json!(heads);
+    let result = app.run("path.deleteComponents", params).map(|_| ());
+    if result.is_ok() {
+        app.ui.direct_selection = DirectSelection::default();
+    }
+    Some(result)
+}
+
+/// ⌘C: 선택한 컴포넌트를 앱 안의 컴포넌트 클립보드에 담는다. 선택이 없으면 false(일반 복사).
+pub(crate) fn copy_selected(app: &mut PhotocraftApp) -> bool {
+    let Some((_, path, heads)) = selected_on_target(app) else { return false };
+    // 이 복사 전의 OS 클립보드 변화는 먼저 반영해, 붙여넣을 때 "그 뒤의 외부 복사"만 알아본다.
+    let _ = app.import_os_clipboard();
+    app.ui.path_component_clipboard = Some(selected_subpaths(&path, &heads));
+    true
+}
+
+/// ⌘V: 복사한 컴포넌트를 활성 셰이프 레이어 패스의 같은 자리에 붙이고 선택한다(Photoshop 의
+/// 제자리 붙여넣기). Path Selection 이 아니거나 클립보드가 비었거나 대상이 셰이프 레이어가 아니면 `None`.
+pub(crate) fn paste(app: &mut PhotocraftApp) -> Option<Result<(), String>> {
+    // 컴포넌트 복사 뒤 다른 앱에서 새로 복사했다면 그쪽이 최신이다: 컴포넌트 클립보드를 버리고 일반 붙여넣기로.
+    if app.ui.path_component_clipboard.is_some() && matches!(app.import_os_clipboard(), Ok(true)) {
+        app.ui.path_component_clipboard = None;
+        return None;
+    }
+    let (r, before, clip) = paste_target(app)?;
+    let mut params = r.params(app);
+    params["path"] = photocraft_engine::vector_cmds::path_json(&clip);
+    Some(add_and_select(app, r, before, "path.pasteComponents", params))
+}
+
+/// [`paste`] 가 붙일 곳: 셰이프 레이어 패스, 그 서브패스 수, 붙일 컴포넌트.
+fn paste_target(app: &PhotocraftApp) -> Option<(PathRef, usize, Path)> {
+    if !component_tool(app.ui.tool) {
+        return None;
+    }
+    let clip = app.ui.path_component_clipboard.clone()?;
+    let (id, path) = crate::vector_ui::active_shape_path(app)?;
+    let r = PathRef::Layer(id);
+    (target(app).map(|(t, _)| t) == Some(r)).then_some((r, path.subpaths.len(), clip))
+}
+
+/// ⌘J 가 컴포넌트를 새 레이어로 복사할 셰이프 레이어와 선택한 컴포넌트.
+fn via_copy_target(app: &PhotocraftApp) -> Option<(u64, Vec<usize>)> {
+    let (r, _, heads) = selected_on_target(app)?;
+    let (id, _) = crate::vector_ui::active_shape_path(app)?;
+    (r == PathRef::Layer(id)).then_some((id, heads))
+}
+
+/// ⌘J(Layer Via Copy): 선택한 컴포넌트만 담은 새 셰이프 레이어를 원본 위에 만들고(한 단계), 새
+/// 레이어의 컴포넌트를 모두 선택한다. 셰이프 레이어의 컴포넌트 선택이 없으면 `None`(일반 ⌘J).
+pub(crate) fn components_to_new_layer(app: &mut PhotocraftApp) -> Option<Result<(), String>> {
+    let (id, heads) = via_copy_target(app)?;
+    if let Err(e) = app.run("path.componentsToNewLayer", json!({"layer": id, "components": heads})) {
+        return Some(Err(e));
+    }
+    match crate::vector_ui::active_shape_path(app) {
+        Some((nid, path)) if nid != id => {
+            let heads: Vec<usize> = path.components().into_iter().map(|c| c.start).collect();
+            select_components(app, PathRef::Layer(nid), &path, &heads);
+        }
+        _ => app.ui.direct_selection = DirectSelection::default(),
+    }
+    Some(Ok(()))
+}
+
+/// Path Selection 의 편집 키: ⌫/Delete(선택 컴포넌트 삭제), Edit › Copy / Paste 의 단축키(컴포넌트
+/// 복사·붙여넣기), Layer Via Copy(⌘J, 컴포넌트를 새 셰이프 레이어로). 처리했으면 true, 아니면 키를 남겨 일반 경로(레이어 삭제, 픽셀 복사)로 보낸다.
+pub fn handle_edit_keys(app: &mut PhotocraftApp, ctx: &egui::Context, focus: crate::shortcut_dispatch::Focus) -> bool {
+    use crate::shortcut_dispatch::Focus;
+    if !component_tool(app.ui.tool) || app.ui.text_edit.is_some() || matches!(focus, Focus::Text | Focus::DeletingWidget) {
+        return false;
+    }
+    // 아래 검사는 패스를 복제하므로 키가 눌린 프레임에만.
+    if !ctx.input(|i| i.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. }))) {
+        return false;
+    }
+    let mods = ctx.input(|i| i.modifiers);
+    let plain = !mods.command && !mods.ctrl && !mods.shift && !mods.alt;
+    if plain
+        && ctx.input(|i| i.key_pressed(Key::Backspace) || i.key_pressed(Key::Delete))
+        && let Some(result) = delete_selected(app)
+    {
+        ctx.input_mut(|i| i.consume_key(mods, Key::Backspace) || i.consume_key(mods, Key::Delete));
+        report(app, result);
+        return true;
+    }
+    if focus != Focus::None {
+        return false;
+    }
+    let shortcut = |app: &PhotocraftApp, id: &str| {
+        crate::shortcuts::effective_shortcut(app, id, crate::shortcuts::default_shortcut(id).as_deref()).and_then(|k| crate::shortcuts::parse(&k))
+    };
+    if selected_on_target(app).is_some()
+        && shortcut(app, "edit.copy").is_some_and(|sc| crate::shortcuts::consume(ctx, &sc))
+    {
+        copy_selected(app);
+        return true;
+    }
+    if via_copy_target(app).is_some()
+        && shortcut(app, "layer.new.layerViaCopy").is_some_and(|sc| crate::shortcuts::consume(ctx, &sc))
+        && let Some(result) = components_to_new_layer(app)
+    {
+        report(app, result);
+        return true;
+    }
+    if paste_target(app).is_some()
+        && shortcut(app, "edit.paste").is_some_and(|sc| crate::shortcuts::consume(ctx, &sc))
+    {
+        let result = paste(app).unwrap_or_else(|| crate::menus::invoke(app, ctx, "edit.paste", json!({})).map(|_| ()));
+        report(app, result);
+        return true;
+    }
+    false
+}
+
+fn report(app: &mut PhotocraftApp, result: Result<(), String>) {
+    if let Err(e) = result {
+        app.ui.status = e;
+        app.ui.status_error = true;
+    }
 }
 
 /// Path Selection's drag by `d` with components selected on the path it edits: moves those
@@ -221,6 +445,10 @@ pub(crate) fn move_selected(app: &mut PhotocraftApp, d: [f64; 2]) -> Option<Resu
 
 /// The path [`move_selected`] moves components of, with some but not all of them selected.
 fn moving_selected(app: &PhotocraftApp) -> Option<(PathRef, Path)> {
+    // ⌥ 드래그는 원본을 두고 사본을 만든다(`duplicate_selected`).
+    if duplicating(app) {
+        return None;
+    }
     let (r, path, heads) = selected(app)?;
     (target(app).map(|(t, _)| t) == Some(r) && heads.len() < path.components().len()).then_some((r, path))
 }

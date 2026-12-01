@@ -85,7 +85,7 @@ use filter_preview::{ensure_adjust_proxy, ensure_proxy_preview, filter_preview_d
 pub(crate) use filter_preview::{ensure_filter_preview, filter_channel_preview, filter_preview_factor};
 #[cfg(test)]
 pub(crate) use gesture::constrained_polygon_point;
-pub use gesture::{commit_crop, commit_polygon, polygon_cancel_stale, polygon_replaces_selection, polygon_retract};
+pub use gesture::{commit_crop, commit_polygon, marquee_replaces_selection, polygon_cancel_stale, polygon_replaces_selection, polygon_retract};
 pub(crate) use gesture::{finish_gesture, polygon_close_reach, selection_mode};
 pub(crate) use navigator::NavigatorCache;
 #[cfg(test)]
@@ -274,7 +274,10 @@ fn paint_selection_outline(app: &mut PhotocraftApp, input: SelectionPaintInput<'
     // and Mask's refined preview; other documents keep their ants.
     let patch_replaces =
         || refined.is_none() && floated.is_none() && app.session.active_index() == Some(input.idx) && crate::retouch_ui::patch_replaces_selection(app);
-    if let Some(sel) = outlined.filter(|_| app.ui.view.shows(app.ui.view.show.selection_edges) && !polygon_replaces_selection(app) && !patch_replaces()) {
+    let marquee_replaces = || refined.is_none() && floated.is_none() && app.session.active_index() == Some(input.idx) && marquee_replaces_selection(app);
+    if let Some(sel) = outlined
+        .filter(|_| app.ui.view.shows(app.ui.view.show.selection_edges) && !polygon_replaces_selection(app) && !patch_replaces() && !marquee_replaces())
+    {
         // Trace at display resolution over the visible part only; key by the mask's tile identity
         // (not the document revision) so unrelated edits don't re-trace it. The step is in
         // device pixels per document pixel (`View::zoom`, not the point zoom), so a 1 px

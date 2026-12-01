@@ -201,6 +201,11 @@ fn begin(app: &mut PhotocraftApp, p: [f64; 2], mods: egui::Modifiers) {
     // The tool the press acts as: ⌘ makes a painting tool the Move tool, and a selection tool
     // outside the selection moves the layer as the Move tool does (#2681).
     let tool = crate::canvas::event_tool(app, mods);
+    // 펜 도구의 ⌘ 는 Direct Selection: 그 도구처럼 붙지 않는다. 앵커가 자기 레이어 경계에 붙어
+    // 가장자리 앵커를 조금 옮길 수 없었다.
+    if tool != Tool::DirectSelection && crate::direct_select::acts_direct(app, mods) {
+        return;
+    }
     let moves_layer = crate::canvas::command_moves_layer(app, tool, p, mods);
     let crop_tol = crate::crop_ui::tolerance(app);
     let straightens = tool == Tool::Crop && app.crop.drag.is_none() && (app.crop.straighten.armed || mods.command);

@@ -32,6 +32,33 @@ fn selected_shape(session: &photocraft_engine::Session) -> Option<SelectedShape>
     }
 }
 
+/// 옵션바의 선 모양을 다음 셰이프 기본값으로 둔다. 선택한 셰이프를 고친 것은 그 셰이프에만
+/// 적용해, 점선 등이 이후 모든 셰이프로 번지지 않게 한다.
+fn keep_stroke_style(o: &mut crate::state::ToolOptions, no_target: bool, style: crate::shape_stroke_ui::StrokeOptions) {
+    if no_target {
+        o.shape_stroke = style;
+        o.stroke_width = enabled_stroke_width(o.stroke_width);
+    }
+}
+
+/// 옵션바의 칠·선 두께 편집은 선택한 셰이프가 없을 때만 다음 셰이프 기본값이 된다.
+fn keep_fill_default(o: &mut crate::state::ToolOptions, no_target: bool, has_fill: bool) {
+    if no_target {
+        o.shape_fill = has_fill;
+    }
+}
+
+fn keep_width_default(o: &mut crate::state::ToolOptions, no_target: bool, width: f32) {
+    if no_target {
+        o.stroke_width = width;
+    }
+}
+
+/// 스와치로 고른 칠·선 색을 다음 셰이프 기본값으로 둔다. 선택한 셰이프가 있으면 건드리지 않는다.
+fn keep_paint_default(app: &mut PhotocraftApp, no_target: bool, stroke: bool, change: PaintChange) -> Result<(), String> {
+    if no_target { set_tool_paint(app, stroke, change) } else { Ok(()) }
+}
+
 /// The Shape tools' options. `paint` shows Fill and Stroke: off in Path mode, where a drag draws
 /// only an outline, but the tool's geometry (radius, sides, weight, custom shape) stays.
 pub(crate) fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool, paint: bool) {
@@ -44,7 +71,7 @@ pub(crate) fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool
     let o = &mut app.ui.tool_options;
     // Path mode edits only the next outline: an active shape layer is not the target.
     let target = if paint { selected_shape(&app.session) } else { None };
-    // Fill and Stroke edit the selected shape layer too (#3347), and still set the next shape's.
+    // Fill and Stroke는 선택한 셰이프 레이어만 고치고(#3347), 선택이 없을 때만 다음 셰이프 기본값을 정한다.
     let (fg, bg) = (app.session.tools.foreground, app.session.tools.background);
     let (mut has_fill, fill, stroke) = match &target {
         Some(s) => (s.fill.is_some(), s.fill.clone(), s.stroke.clone()),
@@ -68,14 +95,14 @@ pub(crate) fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool
     if paint {
         lbl(ui, tl!("Fill:"));
         if crate::widgets::checkbox(ui, &mut has_fill, tl!("Fill")).changed() {
-            o.shape_fill = has_fill;
+            keep_fill_default(o, target.is_none(), has_fill);
             edit = Some(json!({"fill": if has_fill { o.shape_fill_gradient.as_ref().map_or_else(|| json!(fg), paint_param) } else { Value::Null }}));
         }
         fill_color = swatch(ui, &lib, fill.as_ref(), fg, tl!("Fill color"), &mut gradients);
         lbl(ui, tl!("Stroke:"));
         stroke_color = swatch(ui, &lib, stroke.as_ref().map(|s| &s.paint), bg, tl!("Stroke color"), &mut gradients);
         if crate::widgets::value_field(ui, &mut width, 0.0..=288.0, "px", 58.0).accessible_name(tl!("Stroke:")).changed() {
-            o.stroke_width = width;
+            keep_width_default(o, target.is_none(), width);
             // A 0 px "change" (an arrow step clamped at the minimum) must not add a stroke.
             if stroke.is_some() || width > 0.0 {
                 let mut p = json!({"width": width});
@@ -97,8 +124,7 @@ pub(crate) fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool
                 p["color"] = o.shape_stroke_gradient.as_ref().map_or_else(|| json!(bg), paint_param);
             }
             edit = Some(json!({"stroke": p, "coalesce": change.coalesce}));
-            o.shape_stroke = change.options;
-            o.stroke_width = enabled_stroke_width(o.stroke_width);
+            keep_stroke_style(o, target.is_none(), change.options);
         }
     }
     match tool {
@@ -158,7 +184,7 @@ pub(crate) fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool
             }
             PaintChange::Color(_) | PaintChange::Gradient(_) | PaintChange::None => {}
         }
-        match set_tool_paint(app, is_stroke, change.clone()) {
+        match keep_paint_default(app, target.is_none(), is_stroke, change.clone()) {
             Ok(_) => {
                 if let PaintChange::Color(c) = &change {
                     recent = Some([c[0], c[1], c[2]]);

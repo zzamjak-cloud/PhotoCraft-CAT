@@ -274,7 +274,7 @@ pub(crate) fn free_transform_path(app: &PhotocraftApp) -> Option<(Value, Path)> 
     Some((params, path))
 }
 
-fn point_in_subpath(sp: &photocraft_doc::vector::Subpath, pt: [f64; 2]) -> bool {
+pub(crate) fn point_in_subpath(sp: &photocraft_doc::vector::Subpath, pt: [f64; 2]) -> bool {
     if !sp.closed || sp.knots.len() < 3 {
         return false;
     }
@@ -392,6 +392,10 @@ pub(crate) fn path_selection_preview(app: &PhotocraftApp, doc: &Document) -> Opt
     }
     let end = d.points.last().map_or(d.start, |p| [p[0], p[1]]);
     let [dx, dy] = path_selection_offset(d.start, end).filter(|o| o.iter().all(|v| v.is_finite()))?;
+    // ⌥ 드래그는 원본을 제자리에 둔다: 사본은 [`path_selection_copies`] 가 보여 준다.
+    if crate::path_components::duplicating(app) {
+        return None;
+    }
     if let Some((r, path)) = crate::path_components::moved_selected(app, [dx, dy]) {
         return match r {
             crate::direct_select::PathRef::Work => Some((MovedPath::Work, path)),
@@ -408,9 +412,21 @@ pub(crate) fn path_selection_preview(app: &PhotocraftApp, doc: &Document) -> Opt
     Some((moved, path.transform(&Affine::translate(dx, dy))))
 }
 
+/// ⌥ 로 시작한 Path Selection 드래그 중, 놓으면 생길 사본(드래그만큼 옮겨진 선택 컴포넌트).
+pub(crate) fn path_selection_copies(app: &PhotocraftApp, doc: &Document) -> Option<Path> {
+    let d = app.drag.as_ref().filter(|d| d.tool == Tool::PathSelection && d.vector_owner_valid(app))?;
+    if app.session.active().is_none_or(|st| st.doc.id != doc.id) {
+        return None;
+    }
+    let end = d.points.last().map_or(d.start, |p| [p[0], p[1]]);
+    let offset = path_selection_offset(d.start, end).filter(|o| o.iter().all(|v| v.is_finite()))?;
+    crate::path_components::duplicate_preview(app, offset)
+}
+
 pub fn path_selection_finish(app: &mut PhotocraftApp, start: [f64; 2], end: [f64; 2]) {
     let tol = 6.0 / f64::from(app.point_zoom().max(0.01));
     let Some([dx, dy]) = path_selection_offset(start, end) else {
+        app.ui.direct_selection.duplicate = false;
         let Some(st) = app.session.active() else { return };
         if let Some(id) = pick_shape_at(&st.doc, start, tol) {
             let _ = app.run("layer.select", json!({"layer": id.0}));
@@ -422,6 +438,21 @@ pub fn path_selection_finish(app: &mut PhotocraftApp, start: [f64; 2], end: [f64
         if let Some(id) = pick_shape_at(&st.doc, start, tol) {
             let _ = app.run("layer.select", json!({"layer": id.0}));
         }
+    }
+    // ⌥ 드래그: 선택한 컴포넌트의 사본을 놓은 자리에 만든다.
+    let was_duplicating = crate::path_components::duplicating(app);
+    let duplicated = crate::path_components::duplicate_selected(app, [dx, dy]);
+    app.ui.direct_selection.duplicate = false;
+    if let Some(r) = duplicated {
+        if let Err(e) = r {
+            app.ui.status = e;
+            app.ui.status_error = true;
+        }
+        return;
+    }
+    // 복제할 컴포넌트가 없는 ⌥ 드래그: 미리보기가 원본을 제자리에 두므로 놓아도 옮기지 않는다.
+    if was_duplicating {
+        return;
     }
     // Selected components move on their own (`path_components`); with none, the whole path.
     if let Some(r) = crate::path_components::move_selected(app, [dx, dy]) {

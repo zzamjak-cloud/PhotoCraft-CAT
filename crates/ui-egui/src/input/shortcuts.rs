@@ -724,6 +724,10 @@ fn handle_pen_and_work_path_keys(app: &mut PhotocraftApp, ctx: &egui::Context, f
         crate::shape_bounds_box::cancel(app);
         return true;
     }
+    // Anchors picked with Direct Selection (or a Shape tool's ⌘): ⌫/Delete removes those anchors, not the layer.
+    if crate::direct_select::delete_key(app, ctx, focus) {
+        return true;
+    }
     // An anchor selected with the Add Anchor Point tool: ⌫/Delete removes it and its two segments,
     // as in Photoshop (#12703), never the active layer.
     if focus != crate::shortcut_dispatch::Focus::DeletingWidget
@@ -746,6 +750,11 @@ fn handle_pen_and_work_path_keys(app: &mut PhotocraftApp, ctx: &egui::Context, f
             }
             return true;
         }
+    }
+    // Path Selection 으로 선택한 컴포넌트: ⌫/Delete 는 그 컴포넌트만 지우고, ⌘C / ⌘V 는 컴포넌트를
+    // 복사해 같은 셰이프 레이어에 제자리로 붙인다(Photoshop). Work Path 삭제·레이어 삭제보다 먼저.
+    if crate::path_components::handle_edit_keys(app, ctx, focus) {
+        return true;
     }
     // A finished work path shown by the Pen or Path Selection: ⌫/Delete deletes it, as in
     // Photoshop (#5702), never Edit › Clear on the pixels under it.
