@@ -32,13 +32,11 @@ crates/engine/src/cmd/path_edit_cmds.rs	fn move_anchors_in_targets	path.moveAnch
 crates/ui-egui/src/canvas/gesture.rs	fn marquee_replaces_selection	Direct Selection 마키가 선택을 바꾸는 규칙
 crates/ui-egui/src/input/hold_keys.rs	fn shape_command_tool	셰이프 도구 + ⌘ 임시 Path/Direct Selection
 crates/vector/src/edit.rs	nearest_with	앵커·세그먼트 최근접 조회(필터 포함)
-crates/ui-egui/src/tools/shape_options.rs	fn keep_stroke_style	셰이프 옵션 변경 시 획 스타일 유지
 crates/ui-egui/src/tools/path_components.rs	path_component_clipboard	Path Selection 컴포넌트 클립보드
 crates/ui-egui/src/tools/direct_select.rs	fn targeted_layer_ids	레이어 패널에서 함께 선택한 셰이프 레이어 앵커 편집
 crates/engine/src/cmd/path_edit_cmds.rs	componentsToNewLayer	⌘J 컴포넌트를 새 셰이프 레이어로
 crates/engine/src/cmd/path_edit_cmds.rs	"path.deleteAnchors"	Direct Selection 선택 앵커 삭제(⌫/Delete)
 crates/ui-egui/src/tools/direct_select.rs	fn delete_anchors_params	셰이프 도구 ⌘ 선택 앵커도 ⌫ 로 앵커만 삭제
-crates/ui-egui/src/tools/shape_options.rs	fn keep_paint_default	옵션바 칠·선 편집은 선택 셰이프에만(기본값 불변)
 crates/engine/src/cmd/path_edit_cmds.rs	fn component_targets	path 컴포넌트 명령 targets: 여러 셰이프 레이어를 한 단계로
 crates/engine/src/cmd/path_edit_cmds.rs	fn remove_shape_layer	deleteComponents deleteEmptyLayers: 모든 컴포넌트를 지운 셰이프 레이어는 레이어째
 crates/ui-egui/src/tools/path_components/multi.rs	pub\(crate\) fn press_at	Path Selection 여러 셰이프 레이어 컴포넌트 선택(⇧-클릭)
