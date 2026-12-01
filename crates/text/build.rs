@@ -24,7 +24,10 @@ fn main() {
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_REQUIRED");
     let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32");
     let mut src = String::from("pub static CRAFT_FONTS: &[CraftFont] = &[\n");
-    if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").filter(|d| !d.is_empty() && !wasm).map(PathBuf::from) {
+    // PhotoCAT: 변수가 없으면 저장소 루트의 craft-fonts 체크아웃(.gitignore)을 쓴다. 없으면 이전과 같다.
+    // 체크아웃을 나중에 받으면 `touch crates/text/build.rs` 로 다시 돌린다.
+    let local = || Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../craft-fonts")).filter(|d| d.is_dir()).map(Into::into);
+    if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").filter(|d| !d.is_empty()).or_else(local).filter(|_| !wasm).map(PathBuf::from) {
         match craft_fonts(&dir) {
             Ok(entries) => src.push_str(&entries),
             Err(e) if std::env::var_os("CRAFT_FONTS_REQUIRED").is_some() => {

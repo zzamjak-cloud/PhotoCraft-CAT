@@ -53,6 +53,9 @@ fn harness(session: photocraft_engine::Session, ppp: f32, theme: &str, dock_widt
         json!({"theme": theme, "dockWidth": dock_width, "dock": {"collapsed": ["color", "properties", "history", "navigator"]}}),
     );
     crate::control::handle(h.state_mut(), &ctx, &req);
+    // PhotoCAT: CAT 도크 그룹이 레이어 패널 높이를 나눠 가지면 행이 8개 미만으로 줄어든다.
+    // 업스트림 도크 레이아웃 그대로 검사한다.
+    h.state_mut().ui.panels.cat = false;
     h.run_steps(8);
     h
 }

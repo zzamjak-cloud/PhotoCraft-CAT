@@ -204,8 +204,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pc-read-within-nonutf8-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(std::ffi::OsStr::from_bytes(b"frame-\xff.png"));
-        std::fs::write(&path, [3u8; 4]).unwrap();
-        assert_eq!(read_file_within(&path, 10).unwrap(), vec![3u8; 4]);
+        match std::fs::write(&path, [3u8; 4]) {
+            Ok(()) => assert_eq!(read_file_within(&path, 10).unwrap(), vec![3u8; 4]),
+            // UTF-8 이름만 받는 파일 시스템(macOS APFS)은 이 이름의 파일을 EILSEQ 로 거부한다.
+            // 그래도 경로는 바이트 그대로 open 까지 가야 한다: 이름 변환 오류가 아니라 "없음"으로 끝난다.
+            Err(refused) if refused.raw_os_error() == Some(if cfg!(target_os = "macos") { 92 } else { 84 }) => {
+                let err = read_file_within(&path, 10).unwrap_err();
+                assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "write refused ({refused}); read: {err}");
+            }
+            Err(e) => panic!("writing a non-UTF-8 file name: {e}"),
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

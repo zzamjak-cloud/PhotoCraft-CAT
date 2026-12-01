@@ -107,7 +107,8 @@ fn clicking_the_menu_item_leaves_the_caret_in_the_name_field() {
     let mut h = harness();
     h.get_by_label("Select").click();
     h.run_steps(4);
-    h.get_by_label("Find Layers Ctrl+Alt+Shift+F").click();
+    // 메뉴는 단축키를 플랫폼 표기로 보인다(macOS 는 ⌘⌥⇧F).
+    h.get_by_label(&format!("Find Layers {}", crate::shortcuts::pretty("Cmd+Alt+Shift+F"))).click();
     h.run_steps(6);
     assert_eq!(h.state().ui.layer_filter_by, FilterBy::Name);
     h.event(egui::Event::Text("lin".into()));

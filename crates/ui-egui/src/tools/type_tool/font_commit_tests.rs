@@ -200,13 +200,25 @@ fn selected_fonts_commit_cases(pattern: usize) {
                             select(&mut h, range);
                             h.run();
                             let mut expected = families(&saved(&h, id));
-                            for font in &mut expected[range[0].min(range[1])..range[0].max(range[1])] {
-                                *font = target.into();
-                            }
+                            let current = fields(&h)[0].clone().unwrap_or_default();
+                            // ArrowDown 은 입력한 이름에 맞는 행 중 현재 글꼴 다음 행(없으면 첫 행)을 적용하고 Enter 가
+                            // 그 행을 받아들인다. 그 목록은 설치된 글꼴에 달렸다(macOS 의 "SignPainter" 도 "inter" 를
+                            // 포함한다): 같은 목록에서 기대 행을 정한다.
+                            let accepted = if accept == "arrow-enter" {
+                                let installed = super::fonts::families();
+                                let (rows, _) = super::fonts::font_menu_rows(&installed, None, &target.to_lowercase(), &[]);
+                                let next = rows.iter().position(|(f, _)| **f == current).map_or(0, |i| (i + 1).min(rows.len() - 1));
+                                rows[next].0.clone()
+                            } else {
+                                target.to_string()
+                            };
                             choose(&mut h, target, accept);
+                            assert_eq!(fields(&h)[0].as_deref(), Some(accepted.as_str()), "selected font caption: {label:?}");
+                            for font in &mut expected[range[0].min(range[1])..range[0].max(range[1])] {
+                                *font = accepted.clone();
+                            }
                             let applied = saved(&h, id);
                             assert_eq!(families(&applied), expected, "{label:?}");
-                            assert_eq!(fields(&h)[0].as_deref(), Some(target), "selected font caption: {label:?}");
                             let pixels = layer(&h.state().app.session.active().unwrap().doc, id).cache.clone();
                             commit(&mut h, method);
                             assert!(h.state().app.ui.text_edit.is_none(), "{label:?}");
@@ -221,7 +233,7 @@ fn selected_fonts_commit_cases(pattern: usize) {
                             super::edit_active(&mut h.state_mut().app).unwrap();
                             select(&mut h, range);
                             h.run();
-                            assert_eq!(fields(&h)[0].as_deref(), Some(target), "reselected caption: {label:?}");
+                            assert_eq!(fields(&h)[0].as_deref(), Some(accepted.as_str()), "reselected caption: {label:?}");
                             cases += 1;
                         }
                     }

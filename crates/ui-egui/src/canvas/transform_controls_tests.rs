@@ -219,8 +219,9 @@ fn shape_tools_show_and_drag_the_transform_frame() {
         assert_eq!(st.history.past_len(), past + 1, "{tool:?}");
         let l = st.doc.layer(st.active_layer.unwrap()).unwrap();
         let b = photocraft_engine::transform_cmds::transform_frame(&st.doc, l);
-        // 코너 핸들은 비율 유지가 기본: 80×40 → 130×65.
-        assert_eq!((b.x1, b.y1), (150, 95), "{tool:?}");
+        // 코너 핸들은 비율 유지가 기본이고, 포인터를 상자 대각선에 투영한다(원본 #11096):
+        // (130,60)·(80,40) / |(80,40)|² = 1.6 → 80×40 → 128×64.
+        assert_eq!((b.x1, b.y1), (148, 94), "{tool:?}");
     }
 }
 

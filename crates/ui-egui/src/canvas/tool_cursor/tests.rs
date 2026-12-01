@@ -1218,13 +1218,24 @@ fn pipette_bitmap_uses_the_platform_cursor_units_at_high_dpi() {
         ctx.set_zoom_factor(zoom);
         let mut input = egui::RawInput::default();
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(native_ppp);
+        let mut shown = None;
         let mut output = ctx.run_ui(input, |ui| {
             let icon = pipette(ui.ctx(), egui::pos2(100.0, 100.0));
+            shown = Some(icon);
             ui.ctx().set_cursor_icon(icon);
         });
         assert_eq!(ctx.pixels_per_point(), native_ppp * zoom);
-        let image = output.platform_output.cursor_image.unwrap();
         let (side, hot) = if cfg!(target_os = "macos") { (mac_size, mac_hot) } else { (other_size, other_hot) };
+        let image = if cfg!(target_os = "macos") {
+            // PhotoCAT: 레티나 macOS 는 OS 비트맵(1x 로 올라가 계단진다) 대신 같은 모양을 직접 그린다
+            // (`blurry_os_cursor`). 비트맵은 올리지 않고, OS 포인터는 숨기며(None = 그려짐), 비트맵을
+            // 쓸 때의 크기는 여전히 UI 배율 단위다.
+            assert!(output.platform_output.cursor_image.is_none(), "{zoom}x: no blurry OS bitmap");
+            assert_eq!(shown, Some(CursorIcon::None), "{zoom}x: the pipette is painted");
+            cached_image(&ctx, &Shape::Pipette, native_scale(&ctx)).unwrap()
+        } else {
+            output.platform_output.cursor_image.take().unwrap()
+        };
         assert_eq!(image.size, [side; 2]);
         assert_eq!(image.hotspot, [hot; 2]);
         assert!(alpha(&image, hot, hot) > 230);

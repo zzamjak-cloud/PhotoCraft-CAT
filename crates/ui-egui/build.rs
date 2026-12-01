@@ -43,7 +43,10 @@ fn craft_i18n() -> String {
     println!("cargo::rerun-if-env-changed=CRAFT_I18N_DIR");
     println!("cargo::rerun-if-env-changed=CRAFT_I18N_REQUIRED");
     let required = std::env::var("CRAFT_I18N_REQUIRED").is_ok_and(|v| v.trim() == "1");
-    let entries = match std::env::var_os("CRAFT_I18N_DIR").filter(|d| !d.is_empty()) {
+    // PhotoCAT: 변수가 없으면 저장소 루트의 craft-i18n 체크아웃(.gitignore)을 쓴다. 없으면 이전과 같다.
+    // 체크아웃을 나중에 받으면 `touch crates/ui-egui/build.rs` 로 다시 돌린다.
+    let local = || Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../craft-i18n")).filter(|d| d.is_dir()).map(Into::into);
+    let entries = match std::env::var_os("CRAFT_I18N_DIR").filter(|d| !d.is_empty()).or_else(local) {
         // Not canonicalized: on Windows that gives `\\?\C:\…`, which `include_str!` can't read.
         Some(dir) => match locales(&std::path::PathBuf::from(dir).join("locales")) {
             Ok(entries) => entries,
