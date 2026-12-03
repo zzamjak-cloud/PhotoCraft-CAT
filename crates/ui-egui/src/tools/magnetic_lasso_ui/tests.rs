@@ -470,3 +470,24 @@ fn on_the_canvas_a_double_click_closes_the_border() {
     assert!((area - 5600.0).abs() < 120.0, "{area}");
     assert_eq!(last_step(h.state()).as_deref(), Some("Magnetic Lasso"));
 }
+
+/// ⌘-click (Ctrl off the Mac) while a border is in progress closes it at the clicked point, and so
+/// does the macOS Control-click that `close_at` serves.
+#[test]
+fn command_click_and_close_at_finish_the_border_at_the_clicked_point() {
+    for control in [false, true] {
+        let mut app = app();
+        click(&mut app, 50.0, 40.0, Modifiers::NONE);
+        click(&mut app, 130.0, 40.0, Modifiers::ALT);
+        assert!(app.ui.magnetic.active());
+        if control {
+            assert!(close_at(&mut app, [130.0, 110.0], true));
+        } else {
+            click(&mut app, 130.0, 110.0, Modifiers { command: true, alt: true, ..Modifiers::NONE });
+        }
+        assert!(!app.ui.magnetic.active(), "control={control}: the border closed");
+        let sel = app.session.active().unwrap().doc.selection.as_ref().expect("a selection").content_bounds();
+        assert!(sel.x1 >= 129 && sel.y1 >= 109, "control={control}: the clicked corner is part of the border: {sel:?}");
+    }
+    assert!(!close_at(&mut app(), [1.0, 1.0], false), "nothing in progress: the click keeps its other meaning");
+}

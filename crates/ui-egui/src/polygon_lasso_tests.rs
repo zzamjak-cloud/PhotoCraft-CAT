@@ -818,3 +818,75 @@ fn narrow_and_rotated_polygons_keep_the_fourth_corner() {
         assert!(app.session.active().unwrap().doc.selection.is_some());
     }
 }
+
+/// A click at `(x, y)` the way macOS delivers it: the OS press and release go through
+/// `ControlClick` like the app's own input hook does, so a Control-click arrives as a secondary
+/// click that remembers where it came from.
+fn os_click(h: &mut Harness<'static, PhotocraftApp>, x: f32, y: f32, primary: bool, m: Modifiers) {
+    let p = screen(h, x, y);
+    h.event(egui::Event::PointerMoved(p));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        let button = if primary { PointerButton::Primary } else { PointerButton::Secondary };
+        let mut events = vec![egui::Event::PointerButton { pos: p, button, pressed, modifiers: m }];
+        h.state_mut().control_click.normalize(&mut events, true);
+        for e in events {
+            h.event(e);
+        }
+        h.run_steps(1);
+    }
+}
+
+fn two_placed_vertices(h: &mut Harness<'static, PhotocraftApp>) {
+    click(h, 50.0, 50.0, Modifiers::NONE);
+    h.run_steps(30);
+    click(h, 150.0, 50.0, Modifiers::NONE);
+    h.run_steps(30);
+    assert_eq!(h.state().ui.polygon.len(), 2);
+}
+
+#[test]
+fn control_click_closes_the_polygon_at_the_clicked_point() {
+    let mut h = harness();
+    two_placed_vertices(&mut h);
+    os_click(&mut h, 150.0, 150.0, true, Modifiers::CTRL);
+    h.run_steps(2);
+    assert!(h.state().ui.polygon.is_empty(), "closed: {:?}", h.state().ui.polygon);
+    let r = selection(&h).expect("a selection");
+    assert!(near(r, 50, 50, 150, 150), "the clicked point is the last vertex: {r:?}");
+    assert!(h.state().ui.canvas_tool_menu.is_none(), "no context menu opened");
+}
+
+#[test]
+fn command_click_closes_the_polygon_at_the_clicked_point() {
+    let mut h = harness();
+    two_placed_vertices(&mut h);
+    click(&mut h, 150.0, 150.0, Modifiers::COMMAND);
+    h.run_steps(2);
+    assert!(h.state().ui.polygon.is_empty(), "closed: {:?}", h.state().ui.polygon);
+    let r = selection(&h).expect("a selection");
+    assert!(near(r, 50, 50, 150, 150), "{r:?}");
+}
+
+#[test]
+fn plain_right_click_still_retracts_the_last_vertex() {
+    let mut h = harness();
+    two_placed_vertices(&mut h);
+    os_click(&mut h, 150.0, 150.0, false, Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(h.state().ui.polygon.len(), 1, "the last vertex went");
+    assert!(selection(&h).is_none());
+    // A right-click after a Control-click is still the right button.
+    os_click(&mut h, 150.0, 150.0, true, Modifiers::CTRL);
+    os_click(&mut h, 150.0, 150.0, false, Modifiers::NONE);
+    assert!(!h.state().control_click.from_control());
+}
+
+#[test]
+fn control_click_without_a_polygon_in_progress_opens_the_menu() {
+    let mut h = harness();
+    os_click(&mut h, 100.0, 100.0, true, Modifiers::CTRL);
+    h.run_steps(2);
+    assert!(h.state().ui.polygon.is_empty());
+    assert!(selection(&h).is_none());
+}

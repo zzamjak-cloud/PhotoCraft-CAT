@@ -117,7 +117,8 @@ pub fn cmd_nudges(app: &PhotocraftApp) -> bool {
 
 /// Is ⌘ alone (no other temporary key) making the Move tool now?
 fn cmd_move_held(app: &PhotocraftApp, i: &InputState) -> bool {
-    i.modifiers.command && cmd_moves(app.ui.tool) && app.ui.transform.is_none() && app.ui.text_edit.is_none()
+    // A Magnetic Lasso border in progress takes ⌘-click as its closing click, not the Move tool.
+    i.modifiers.command && cmd_moves(app.ui.tool) && app.ui.transform.is_none() && app.ui.text_edit.is_none() && !app.ui.magnetic.active()
 }
 
 /// 셰이프 도구에 ⌘(Ctrl) 를 누르고 있는 동안의 임시 도구(Photoshop): 툴바 A 그룹에서 마지막으로 고른

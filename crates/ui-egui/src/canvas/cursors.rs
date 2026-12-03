@@ -126,6 +126,18 @@ pub(crate) fn precise_other_cursor(app: &PhotocraftApp) -> bool {
     (app.session.prefs().cursors.other == photocraft_engine::prefs::OtherCursor::Precise) != app.caps_lock
 }
 
+/// The Lasso's and the Polygonal Lasso's cursor: the tool's own icon, so the two can be told apart
+/// as in Photoshop; Preferences › Cursors › Other Cursors › Precise (or Caps Lock) swaps it for the
+/// crosshair. The point selected is the lasso's rope end, or the pentagon's top corner.
+pub(crate) fn lasso_cursor(app: &PhotocraftApp, painter: &egui::Painter, p: Pos2, tool: Tool) -> egui::CursorIcon {
+    if precise_other_cursor(app) {
+        return egui::CursorIcon::Crosshair;
+    }
+    let hot = if tool == Tool::PolygonLasso { vec2(12.0, 2.5) } else { vec2(7.0, 22.0) };
+    crate::icons::cursor(painter.ctx(), crate::icons::tool_icon(tool), p, hot / 24.0, 22.0);
+    egui::CursorIcon::None
+}
+
 /// A pen tool's standard cursor: its toolbar icon with the nib (the Convert Point tool: the
 /// anchor) on `p`. Uses an OS cursor bitmap where supported so its movement tracks hardware
 /// pointer input without waiting for canvas frames (#9122); falls back to drawing the tooltip icon.

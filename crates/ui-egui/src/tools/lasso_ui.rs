@@ -57,6 +57,21 @@ pub fn waiting_for_vertex(app: &PhotocraftApp) -> bool {
             .is_some_and(|d| d.tool == app.ui.tool && d.lasso.as_ref().is_some_and(|l| !l.down && l.document == app.session.active().map(|st| st.doc.id)))
 }
 
+/// ⌘-click (Ctrl off the Mac) while straight segments are being drawn: the clicked point is the
+/// last vertex and the outline closes into the selection, as in Photoshop. False when no Lasso
+/// outline waits for a vertex, so the click keeps its other meaning.
+pub fn close_at(app: &mut PhotocraftApp, p: [f64; 2]) -> bool {
+    cancel_stale(app);
+    if app.ui.tool != Tool::Lasso || !waiting_for_vertex(app) || !p.iter().all(|n| n.is_finite()) {
+        return false;
+    }
+    if let Some(d) = app.drag.as_mut() {
+        append(d, p);
+    }
+    commit(app);
+    true
+}
+
 pub fn undo_last_vertex(app: &mut PhotocraftApp) -> bool {
     cancel_stale(app);
     if !waiting_for_vertex(app) {
@@ -169,6 +184,9 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, mods: Modifiers) -> bool 
     }
     match ev {
         ToolEvent::Down { .. } => {
+            if mods.command && close_at(app, p) {
+                return true;
+            }
             if active(app) {
                 // A click on the first point, or on the last one again, closes the outline. Aiming
                 // at the first point is a grab, with a reach scaled to the size of the whole outline

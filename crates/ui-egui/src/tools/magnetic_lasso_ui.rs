@@ -157,6 +157,12 @@ fn down(app: &mut PhotocraftApp, p: [f64; 2], pressure: f32, mods: Modifiers) {
         app.ui.magnetic = MagneticLasso { path: vec![start], anchors: vec![0], trail: vec![p], mode, doc, ..Default::default() };
         return;
     }
+    if mods.command {
+        // ⌘-click (Ctrl off the Mac): this point is the last one and the border closes (⌥: straight).
+        down(app, p, pressure, Modifiers { command: false, ..mods });
+        close(app, mods.alt);
+        return;
+    }
     if near_start(app, p) {
         // On the first point: the border closes there.
         let m = &app.ui.magnetic;
@@ -345,6 +351,17 @@ pub fn close(app: &mut PhotocraftApp, straight: bool) {
         app.ui.magnetic.path.extend(closing.into_iter().skip(1));
     }
     commit(app);
+}
+
+/// A macOS Control-click: as ⌘-click, the border closes at `p`.
+pub fn close_at(app: &mut PhotocraftApp, p: [f64; 2], straight: bool) -> bool {
+    if !app.ui.magnetic.active() || !p.iter().all(|n| n.is_finite()) {
+        return false;
+    }
+    let mods = Modifiers { command: true, alt: straight, ..Modifiers::NONE };
+    down(app, p, 1.0, mods);
+    app.magnetic.held = false;
+    true
 }
 
 /// Select the border as drawn (in the mode the first click set) and finish.

@@ -560,3 +560,21 @@ fn a_menu_dismissal_press_never_draws_a_lasso_selection() {
     h.run_steps(2);
     assert!(h.state().session.active().unwrap().doc.selection.is_some(), "an ordinary Lasso drag draws again");
 }
+
+#[test]
+fn command_click_and_close_at_finish_straight_segments_at_the_clicked_point() {
+    for control in [false, true] {
+        let mut app = app();
+        begin(&mut app, Modifiers::NONE);
+        event(&mut app, "up", 120.0, 50.0, Modifiers::ALT);
+        assert!(waiting_for_vertex(&app));
+        if control {
+            assert!(close_at(&mut app, [120.0, 110.0]));
+        } else {
+            event(&mut app, "down", 120.0, 110.0, Modifiers::ALT | Modifiers::COMMAND);
+        }
+        assert!(!active(&app), "control={control}: the outline closed");
+        assert!(app.session.active().unwrap().doc.selection.is_some(), "control={control}");
+    }
+    assert!(!close_at(&mut app(), [1.0, 1.0]), "no outline waiting: the click keeps its other meaning");
+}

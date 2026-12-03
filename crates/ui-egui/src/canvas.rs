@@ -36,6 +36,8 @@ pub mod paint_mouse;
 mod paint_thread;
 #[cfg(test)]
 mod paint_thread_tests;
+#[cfg(test)]
+mod lasso_cursor_tests;
 pub mod patch_preview;
 pub mod pattern_preview;
 pub mod pixel_grid;
@@ -67,7 +69,7 @@ pub mod zoom_window_fit;
 #[cfg(test)]
 pub(crate) use cursors::eyedropper_ring_colors;
 pub(crate) use cursors::{
-    alt_picks, alt_samples, color_sampler_cursor, composite_color, paint_bucket_cursor, pen_cursor, pencil_cursor_rect, pencil_tip_is_round, pipette_cursor,
+    alt_picks, alt_samples, color_sampler_cursor, composite_color, lasso_cursor, paint_bucket_cursor, pen_cursor, pencil_cursor_rect, pencil_tip_is_round, pipette_cursor,
     precise_other_cursor, sampler_hover_cursor,
 };
 use cursors::{brush_tip_centre, eyedropper_ring, preview_locator_cursor, visible_crosshair};
@@ -1094,6 +1096,20 @@ fn handle_primary_canvas_input(app: &mut PhotocraftApp, ui: &mut egui::Ui, view:
     }
 }
 
+/// Close the lasso border in progress with `tool` at document point `d`: the Polygonal Lasso,
+/// the Magnetic Lasso, or the Lasso's straight segments. False when none is being drawn.
+fn close_lasso_border_at(app: &mut PhotocraftApp, tool: Tool, d: [f64; 2], mods: egui::Modifiers) -> bool {
+    match tool {
+        Tool::PolygonLasso if !app.ui.polygon.is_empty() => {
+            gesture::polygon_click(app, d[0], d[1], egui::Modifiers { command: true, ..mods });
+            true
+        }
+        Tool::MagneticLasso => crate::magnetic_lasso_ui::close_at(app, d, mods.alt),
+        Tool::Lasso => crate::lasso_ui::close_at(app, d),
+        _ => false,
+    }
+}
+
 fn handle_canvas_tool_menus(app: &mut PhotocraftApp, input: &CanvasToolInput<'_>, mods: egui::Modifiers, buttons: &mut crate::paint_mouse::Buttons) {
     let ctx = input.ctx;
     let response = input.response;
@@ -1110,12 +1126,17 @@ fn handle_canvas_tool_menus(app: &mut PhotocraftApp, input: &CanvasToolInput<'_>
     if transforming && let Some(p) = right_at {
         crate::canvas_tool_menu::open_transform(app, ctx, [p.x, p.y]);
     }
-    let lasso_retracted = right_click
-        && match tool {
-            Tool::Lasso | Tool::FreeformPen => crate::lasso_ui::undo_last_vertex(app),
-            Tool::PolygonLasso => polygon_retract(app),
-            _ => false,
-        };
+    // A macOS Control-click (a right-click that remembers it came from Control) or, off the Mac,
+    // the ⌘-click handled at the press: while a lasso border is in progress it closes at the
+    // clicked point, as in Photoshop. Without a border it stays a right-click.
+    let lasso_closed = right_click && app.control_click.from_control() && right_at.is_some_and(|p| close_lasso_border_at(app, tool, xf.to_doc(p), mods));
+    let lasso_retracted = lasso_closed
+        || right_click
+            && match tool {
+                Tool::Lasso | Tool::FreeformPen => crate::lasso_ui::undo_last_vertex(app),
+                Tool::PolygonLasso => polygon_retract(app),
+                _ => false,
+            };
     // The Lasso (and the Freeform Pen, which draws the same way) reads its own presses and
     // drops the moves of a drag it didn't start, so an open Free Transform box takes the
     // usual drag path instead (#2153). It reads the raw pointer events straight from the
@@ -2029,6 +2050,7 @@ fn draw_default_tool_cursor(app: &mut PhotocraftApp, ui: &mut egui::Ui, input: &
         },
         Tool::Type | Tool::VerticalType | Tool::HorizontalTypeMask | Tool::VerticalTypeMask => egui::CursorIcon::Text,
         Tool::MagneticLasso => crate::magnetic_lasso_ui::cursor(app, painter, p, xf.zoom),
+        Tool::Lasso | Tool::PolygonLasso => lasso_cursor(app, painter, p, tool),
         Tool::RedEye => {
             let pupil = app.ui.tool_options.red_eye_pupil_size.clamp(1.0, 100.0);
             let r_doc = photocraft_algo::redeye::search_radius(pupil);

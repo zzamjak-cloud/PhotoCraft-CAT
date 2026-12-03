@@ -2,9 +2,18 @@
 #[derive(Default)]
 pub(crate) struct ControlClick {
     secondary_down: bool,
+    /// The latest secondary press was a Control-click, not the right button: it stays set after the
+    /// release, so the click it completes can tell (a lasso border closes on one, a right-click
+    /// retracts its last point).
+    from_control: bool,
 }
 
 impl ControlClick {
+    pub fn from_control(&self) -> bool {
+        self.from_control
+    }
+
+
     pub fn normalize(&mut self, events: &mut [egui::Event], macos: bool) {
         if !macos {
             return;
@@ -15,6 +24,7 @@ impl ControlClick {
                     if *pressed {
                         // Control-Option is the existing brush resize gesture.
                         self.secondary_down = modifiers.ctrl && !modifiers.alt && !modifiers.command;
+                        self.from_control = self.secondary_down;
                     }
                     if self.secondary_down {
                         *button = egui::PointerButton::Secondary;
@@ -23,6 +33,7 @@ impl ControlClick {
                         self.secondary_down = false;
                     }
                 }
+                egui::Event::PointerButton { button, pressed: true, .. } if *button == egui::PointerButton::Secondary => self.from_control = false,
                 // A drag keeps the mapping when the pointer leaves the window or focus is lost: the
                 // release still arrives and must match the secondary press egui already saw. The
                 // next press recomputes it, so a missed release can't remap a plain click.

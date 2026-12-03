@@ -48,3 +48,5 @@ crates/ui-egui/src/canvas/tool_input.rs	path_components::press_at	Path Selection
 crates/ui-egui/build.rs	"\.\./\.\./craft-i18n"	변수 없으면 저장소 루트 craft-i18n 체크아웃으로 번역 포함(평범한 cargo test)
 crates/text/build.rs	"\.\./\.\./craft-fonts"	변수 없으면 저장소 루트 craft-fonts 체크아웃 포함(평범한 cargo test)
 crates/algo/src/transform.rs	resize_surface_in_canvas\(src, f, f, Resample::Bicubic, src_rect\)	바이큐빅 축소 변형 시 선택 경계 밝은 줄 방지
+crates/ui-egui/src/canvas/cursors.rs	fn lasso_cursor\(	라소·폴리곤 라소 아이콘 커서
+crates/ui-egui/src/canvas.rs	fn close_lasso_border_at\(	라소 Ctrl/Cmd+클릭으로 닫기

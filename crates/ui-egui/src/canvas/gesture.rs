@@ -308,6 +308,11 @@ pub(super) fn polygon_click(app: &mut PhotocraftApp, x: f64, y: f64, mods: egui:
     // Alt-drag is freehand and must not snap to an angle.
     let point = if mods.shift && !mods.alt { app.ui.polygon.last().copied().map_or([x, y], |last| constrained_polygon_point(last, [x, y])) } else { [x, y] };
     app.ui.polygon.push(point);
+    // ⌘-click (Ctrl off the Mac) with a border in progress: the clicked point is the last one and
+    // the polygon closes, as in Photoshop.
+    if mods.command && app.ui.polygon.len() >= 2 {
+        commit_polygon(app);
+    }
 }
 
 /// Remove the Polygonal Lasso's last vertex (⌫, Delete or a right-click while drawing, #1229);
