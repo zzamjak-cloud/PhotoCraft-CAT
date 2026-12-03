@@ -102,6 +102,7 @@ mod style_and_align;
 mod svg_smart_object;
 mod tone_target_picker;
 mod transform_budget_unclamped;
+mod transform_selection_edge;
 mod type_format_targets;
 mod type_postscript_font;
 mod undo_keeps_active_layer;

@@ -47,3 +47,4 @@ crates/ui-egui/src/state.rs	path_component_sources	여러 레이어 컴포넌트
 crates/ui-egui/src/canvas/tool_input.rs	path_components::press_at	Path Selection 누르기를 path_components 로
 crates/ui-egui/build.rs	"\.\./\.\./craft-i18n"	변수 없으면 저장소 루트 craft-i18n 체크아웃으로 번역 포함(평범한 cargo test)
 crates/text/build.rs	"\.\./\.\./craft-fonts"	변수 없으면 저장소 루트 craft-fonts 체크아웃 포함(평범한 cargo test)
+crates/algo/src/transform.rs	resize_surface_in_canvas\(src, f, f, Resample::Bicubic, src_rect\)	바이큐빅 축소 변형 시 선택 경계 밝은 줄 방지
