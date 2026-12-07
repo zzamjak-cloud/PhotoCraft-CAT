@@ -1,7 +1,0 @@
-{
-  "tool_name": "Bash",
-  "tool_input_preview": "{\"command\":\"sed -i '840,$ s/two_vertices/two_placed_vertices/' src/polygon_lasso_tests.rs && cargo test -p photocraft-ui-egui --lib lasso 2>&1 | grep -v \\\"^warning\\\\|^help\\\\|^ *with\\\\|^ *what\\\\|^ *ver...",
-  "error": "Exit code 1\nsed: 1: \"src/polygon_lasso_tests ...\": unescaped newline inside substitute pattern",
-  "timestamp": "2026-12-03T06:36:49.727Z",
-  "retry_count": 1
-}

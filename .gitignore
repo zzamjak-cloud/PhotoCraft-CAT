@@ -12,3 +12,4 @@ target/
 /craft-i18n
 *.log
 __pycache__/
+.omc/
