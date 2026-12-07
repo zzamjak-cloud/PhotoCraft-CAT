@@ -1,0 +1,5 @@
+{"t":0,"agent":"afcf814","agent_type":"executor","event":"agent_start","parent_mode":"none"}
+{"t":0,"agent":"afcf814","agent_type":"executor","event":"agent_stop","success":true,"duration_ms":1068397}
+{"t":0,"agent":"a521944","agent_type":"executor","event":"agent_start","parent_mode":"none"}
+{"t":0,"agent":"a689824","agent_type":"executor","event":"agent_stop","success":true,"duration_ms":4419}
+{"t":0,"agent":"a521944","agent_type":"executor","event":"agent_stop","success":true,"duration_ms":737998}

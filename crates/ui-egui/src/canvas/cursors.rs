@@ -387,13 +387,22 @@ fn sample_layer_mask(surface: &photocraft_raster::Surface, canvas: photocraft_ge
 /// or the average of the square around it) from the layers `sample_layer` names (`document.sampleColor`).
 /// `None` off the image or over transparency.
 fn sample_color(app: &mut PhotocraftApp, x: f64, y: f64, sample_layer: &str) -> Option<[f32; 3]> {
+    sample_color_in(app, None, x, y, sample_layer)
+}
+
+/// [`sample_color`] in document `doc` (`None`: the active one).
+fn sample_color_in(app: &mut PhotocraftApp, doc: Option<usize>, x: f64, y: f64, sample_layer: &str) -> Option<[f32; 3]> {
     if !(x.is_finite() && y.is_finite()) {
         return None;
     }
     let size = app.ui.tool_options.eyedropper_size;
     // The box depends on the view zoom at 100 % and below, as in Photoshop (#11751).
     let zoom = f64::from(app.current_zoom());
-    let v = app.run("document.sampleColor", json!({"x": x, "y": y, "size": size, "sampleLayer": sample_layer, "zoom": zoom})).ok()?;
+    let mut p = json!({"x": x, "y": y, "size": size, "sampleLayer": sample_layer, "zoom": zoom});
+    if let Some(d) = doc {
+        p["document"] = json!(d);
+    }
+    let v = app.run("document.sampleColor", p).ok()?;
     match serde_json::from_value::<Vec<f32>>(v).ok()?[..] {
         [r, g, b, a] if a > 0.0 => Some([r, g, b]),
         _ => None,
@@ -412,6 +421,11 @@ pub(crate) fn eyedropper_color(app: &mut PhotocraftApp, x: f64, y: f64) -> Optio
 /// `None` off the image or over transparency.
 pub(crate) fn composite_color(app: &mut PhotocraftApp, x: f64, y: f64) -> Option<[f32; 3]> {
     sample_color(app, x, y, "all")
+}
+
+/// [`composite_color`] in open document `doc` (2-up 의 다른 타일).
+pub(crate) fn composite_color_in(app: &mut PhotocraftApp, doc: usize, x: f64, y: f64) -> Option<[f32; 3]> {
+    sample_color_in(app, Some(doc), x, y, "all")
 }
 
 pub(crate) fn alt_loads_mixer(tool: Tool, mods: egui::Modifiers) -> bool {

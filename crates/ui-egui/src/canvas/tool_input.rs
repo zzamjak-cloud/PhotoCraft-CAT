@@ -278,6 +278,12 @@ fn note_move_pick(app: &mut PhotocraftApp, active_before: Option<photocraft_doc:
 /// Handle Move-specific pointer events and report whether the event was consumed. Auto-Select
 /// picks on press so snapping and dragging use the resulting layer selection. When a locked-only
 /// hit starts a marquee, Shift preserves the selection that the marquee adds to.
+/// 문서 점 `p` 에 픽셀이 있는 맨 위 레이어 (잠긴 것 포함).
+fn locked_layer_at(app: &mut PhotocraftApp, p: [f64; 2]) -> Option<u64> {
+    let v = app.run("layer.pickAt", json!({"x": p[0], "y": p[1], "list": true})).ok()?;
+    v["layers"].as_array()?.first()?.get("layer")?.as_u64()
+}
+
 fn handle_move_pointer(app: &mut PhotocraftApp, raw: ToolEvent, ev: ToolEvent, tool: Tool, mods: egui::Modifiers) -> bool {
     match ev {
         ToolEvent::Down { x, y, pressure } if tool == Tool::Move => {
@@ -326,6 +332,8 @@ fn handle_move_pointer(app: &mut PhotocraftApp, raw: ToolEvent, ev: ToolEvent, t
                             }
                         }
                         crate::move_box::begin(app, [x, y], mods.shift, move_auto_select, move_auto_select && !empty);
+                        // 잠긴 레이어(배경) 위의 누름: 상자를 끌어 다른 문서에 놓으면 그 레이어가 복사된다.
+                        app.locked_move = (!empty).then(|| ([x, y], false, locked_layer_at(app, [x, y]))).filter(|(_, _, l)| l.is_some());
                         return true;
                     }
                 } else {
@@ -343,6 +351,7 @@ fn handle_move_pointer(app: &mut PhotocraftApp, raw: ToolEvent, ev: ToolEvent, t
                     note_move_pick(app, active_before);
                     if locked_hit {
                         crate::move_box::begin(app, [x, y], mods.shift, false, false);
+                        app.locked_move = locked_layer_at(app, [x, y]).map(|l| ([x, y], false, Some(l)));
                         return true;
                     }
                     // Snapping (and the drag's box) started before the pick: point it at what moves.
@@ -354,6 +363,9 @@ fn handle_move_pointer(app: &mut PhotocraftApp, raw: ToolEvent, ev: ToolEvent, t
             // A locked layer: no drag, and Photoshop's message once the pointer moves (`move_lock`).
             if crate::move_lock::blocked(app, tool, [x, y], mods) {
                 app.move_blocked = true;
+                // 포토샵처럼 잠긴 레이어도 다른 문서로는 끌어 갈 수 있다: 메시지는 놓을 때까지 미룬다.
+                let whole_layer = app.session.active().is_some_and(|st| st.doc.selection.is_none() && st.floating.is_none());
+                app.locked_move = whole_layer.then_some(([x, y], false, None));
                 return true;
             }
             // With a selection: cut the selected pixels (⌥ copies them) and drag them as a floating
@@ -521,12 +533,20 @@ pub(super) fn tool_event_with_view(app: &mut PhotocraftApp, ev: ToolEvent, mods:
             return;
         }
         ToolEvent::Move { .. } if app.move_blocked => {
+            if let Some((_, moved, _)) = app.locked_move.as_mut() {
+                *moved = true;
+                return;
+            }
             app.move_blocked = false;
             crate::move_lock::prompt(app);
             return;
         }
         ToolEvent::Up { .. } if app.move_blocked => {
             app.move_blocked = false;
+            // 다른 문서에 놓이지 않은 잠긴 레이어 끌기: 이제 메시지를 띄운다.
+            if app.locked_move.take().is_some_and(|(_, moved, _)| moved) {
+                crate::move_lock::prompt(app);
+            }
             return;
         }
         _ => {}
@@ -571,6 +591,8 @@ pub(super) fn tool_event_with_view(app: &mut PhotocraftApp, ev: ToolEvent, mods:
             // press was before snapping, as `snap_ui::begin` judges it: snapped, a press just outside
             // can land on the selection's edge (#11392).
             if let Some(cut) = selection_drag_kind(app, tool, unsnapped(raw), mods) {
+                // 다른 문서로 끌어 놓으면 되돌릴 기존 플로팅 조각 (`layer_transfer`, Move 툴과 같음).
+                let before = app.session.active().and_then(photocraft_engine::float_cmds::floating).cloned();
                 // ⌘⌥ on a floating piece leaves it where it is and drags a copy of it.
                 if cut
                     && mods.alt
@@ -593,6 +615,9 @@ pub(super) fn tool_event_with_view(app: &mut PhotocraftApp, ev: ToolEvent, mods:
                 crate::snap_ui::follow_cut(app);
                 let mut d = Drag::new(tool, [x, y], vec![[x, y, pressure as f64]], mods, false);
                 d.sel_move = Some(cut);
+                if cut {
+                    d.transfer_floating_before = before;
+                }
                 app.drag = Some(d);
                 return;
             }

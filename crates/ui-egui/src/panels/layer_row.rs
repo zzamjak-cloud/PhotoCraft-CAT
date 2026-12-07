@@ -206,7 +206,7 @@ pub(super) fn layer_row(
     }
     let mask_drag = mask_drag.is_some();
     layer_drag_and_drop(app, ctx, ui, l, rect, &resp, actions);
-    fx_drop(ctx, ui, l, rect, actions);
+    fx_drop(app, ctx, ui, l, rect, actions);
     mask_drop(ctx, ui, l, rect, actions);
     crate::smart_ui::drop_on_row(ctx, ui, l, rect, actions);
     if resp.drag_started() && !mask_drag {
@@ -269,7 +269,7 @@ pub(super) fn layer_row(
     if let Some(&(_, badge)) = indicators.iter().find(|(k, _)| *k == crate::layer_row_ui::Indicator::Fx)
         && ui.interact(badge, ui.scope_id().with(("fx-badge", l.id.0)), Sense::drag()).drag_started()
     {
-        start_fx_drag(ctx, l.id, None);
+        start_fx_drag(app, ctx, l, None);
     }
     // Clicking the lock icon unlocks the layer, and makes the Background a normal one (Photoshop,
     // #4723). It takes the click from the row, so the row isn't selected.

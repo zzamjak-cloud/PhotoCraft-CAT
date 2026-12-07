@@ -365,3 +365,168 @@ fn dropping_back_on_the_source_copies_nothing() {
     assert_eq!((docs[0].doc.layers.len(), docs[1].doc.layers.len()), (2, 1));
     assert_eq!(h.state().session.active_index(), Some(0));
 }
+
+/// 2-up 타일에서 셀 `i` 의 화면 변환.
+fn tile_xf(h: &Harness<'_, PhotocraftApp>, i: usize) -> ViewXform {
+    let cells = crate::canvas::arranged_cells(h.state(), h.state().last_canvas_rect).unwrap();
+    let view = &h.state().ui.views[cells[i].0];
+    ViewXform {
+        rect: crate::rulers::content_rect(h.state(), cells[i].1.shrink(1.0)),
+        zoom: view.zoom / h.state().ppp,
+        center: view.center,
+        flip: false,
+        rotation: view.rotation,
+        aspect: 1.0,
+    }
+}
+
+#[test]
+fn a_marquee_command_drag_copies_the_selected_pixels_between_tiles() {
+    let (mut h, _) = harness();
+    h.state_mut().ui.tool = Tool::RectMarquee;
+    h.state_mut().ui.view.arrange = "twoUpVertical".into();
+    h.state_mut().run("select.rect", json!({"x": 7, "y": 8, "width": 3, "height": 4})).unwrap();
+    h.run_steps(3);
+    let before = h.state().session.documents()[0].doc.clone();
+    let history = h.state().session.documents()[0].history.entries().len();
+    let grab = tile_xf(&h, 0).to_screen(8.0, 10.0);
+    let drop = tile_xf(&h, 1).rect.center();
+    drag_along_pressed(&mut h, &[grab, drop], Modifiers::COMMAND, Modifiers::COMMAND);
+    assert_eq!(copy(&h).1.size(), vec2(3.0, 4.0));
+    let src = &h.state().session.documents()[0];
+    assert_eq!(*src.doc, *before, "the source keeps its pixels");
+    assert_eq!(src.history.entries().len(), history);
+}
+
+#[test]
+fn a_layers_panel_row_dragged_onto_another_tile_is_copied_there() {
+    let (mut h, _) = harness();
+    h.state_mut().ui.view.arrange = "twoUpVertical".into();
+    h.run_steps(3);
+    let row = h.get_by_role_and_label(Role::Button, "paint").rect().center();
+    let drop = tile_xf(&h, 1).rect.center();
+    drag_along(&mut h, &[row, drop], Modifiers::NONE);
+    assert_eq!(copy(&h).0, "paint");
+}
+
+#[test]
+fn an_effect_row_dragged_onto_another_tile_copies_the_effect_to_the_layer_under_the_pointer() {
+    let (mut h, paint) = harness();
+    h.state_mut().run("layer.layerStyle.dropShadow", json!({})).unwrap();
+    // 대상 문서에도 레이어를 하나 만들어 둔다(효과는 픽셀이 있는 레이어가 받는다).
+    h.state_mut().session.set_active(1);
+    h.state_mut().run("layer.new.layer", json!({"name": "target"})).unwrap();
+    h.state_mut().run("select.all", json!({})).unwrap();
+    h.state_mut().run("edit.fill", json!({"color": "#00ff00"})).unwrap();
+    h.state_mut().run("select.deselect", json!({})).unwrap();
+    h.state_mut().session.set_active(0);
+    h.state_mut().ui.view.arrange = "twoUpVertical".into();
+    h.run_steps(4);
+    let row = h.get_by_label("Drop Shadow").rect().center();
+    let drop = tile_xf(&h, 1).rect.center();
+    drag_along(&mut h, &[row, drop], Modifiers::NONE);
+    let st = h.state().session.active().unwrap();
+    assert_eq!(st.doc.name, "dest-doc");
+    let target = st.doc.layers.iter().find(|l| l.name == "target").unwrap();
+    assert_eq!(target.effects.items.len(), 1, "the effect is copied to the layer under the pointer");
+    let src = &h.state().session.documents()[0].doc;
+    assert_eq!(src.layer(paint).unwrap().effects.items.len(), 1, "the source keeps its effect");
+}
+
+/// 2-up 에서 컬러 피커가 떠 있으면 다른(비활성) 문서 타일도 스포이드다(포토샵).
+#[test]
+fn the_color_pickers_eyedropper_samples_the_other_tile() {
+    let (mut h, _) = harness();
+    // 피커는 오른쪽 "dest-doc" 에서 연다. 가운데 뜨는 다이얼로그에 가리지 않는 왼쪽 타일
+    // "source-doc" 의 빨간 사각형 (4,6)-(14,16) 을 찍는다.
+    h.state_mut().session.set_active(1);
+    h.state_mut().ui.view.arrange = "twoUpVertical".into();
+    h.run_steps(4);
+    // 셰이프 레이어 더블클릭이 여는 피커(`shape_fill_ui::open`).
+    h.state_mut().run("shape.create", json!({"rect": [8, 8, 40, 30], "fill": "#336699"})).unwrap();
+    crate::shape_fill_ui::open(h.state_mut()).unwrap();
+    h.run_steps(3);
+    let cells = crate::canvas::arranged_cells(h.state(), h.state().last_canvas_rect).unwrap();
+    assert_eq!(cells[0].0, 0, "source-doc is the left tile");
+    let p = tile_xf(&h, 0).to_screen(9.0, 11.0);
+    h.event(egui::Event::PointerMoved(p));
+    h.run_steps(2);
+    assert!(crate::tool_cursor::pipette_shown(&h.ctx, &h.output().platform_output), "the pipette over the other tile");
+    drag_along(&mut h, &[p, p], Modifiers::NONE);
+    let d = h.state().ui.dialogs.last().unwrap();
+    assert_eq!(d.fields.get("color").and_then(|v| v.as_str()), Some("#ff0000"));
+    assert_eq!(h.state().session.active_index(), Some(1), "the picker's document stays active");
+}
+
+/// 열어 둔 이미지는 보통 배경 레이어 하나뿐이다: 배경도 다른 문서로 끌어 새 레이어가 된다(포토샵).
+fn background_harness() -> Harness<'static, PhotocraftApp> {
+    let mut s = photocraft_engine::Session::new();
+    s.execute("file.new", json!({"width": 40, "height": 30, "name": "source-doc"})).unwrap();
+    s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    s.execute("file.new", json!({"width": 60, "height": 50, "name": "dest-doc"})).unwrap();
+    s.set_active(0);
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_max_steps(64).build_eframe(move |cc| {
+        PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        PhotocraftApp::new(s, crate::Services::default())
+    });
+    h.state_mut().ui.view.arrange = "twoUpVertical".into();
+    h.run_steps(8);
+    h
+}
+
+fn dest_layers(h: &Harness<'_, PhotocraftApp>) -> usize {
+    h.state().session.documents()[1].doc.layers.len()
+}
+
+#[test]
+fn a_background_layer_moves_to_another_tile_with_the_move_tool() {
+    let mut h = background_harness();
+    h.state_mut().ui.tool = Tool::Move;
+    h.run_steps(2);
+    let grab = tile_xf(&h, 0).to_screen(20.0, 15.0);
+    let drop = tile_xf(&h, 1).rect.center();
+    drag_along(&mut h, &[grab, drop], Modifiers::NONE);
+    assert_eq!(dest_layers(&h), 2, "the Background is copied as a new layer");
+}
+
+#[test]
+fn a_background_row_dragged_onto_another_tile_is_copied_there() {
+    let mut h = background_harness();
+    let row = h.get_by_role_and_label(Role::Button, "Background").rect().center();
+    let drop = tile_xf(&h, 1).rect.center();
+    drag_along(&mut h, &[row, drop], Modifiers::NONE);
+    assert_eq!(dest_layers(&h), 2);
+}
+
+#[test]
+fn a_marquee_command_drag_on_the_background_copies_the_selection_to_another_tile() {
+    let mut h = background_harness();
+    h.state_mut().ui.tool = Tool::RectMarquee;
+    h.state_mut().run("select.rect", json!({"x": 7, "y": 8, "width": 3, "height": 4})).unwrap();
+    h.run_steps(3);
+    let before = h.state().session.documents()[0].doc.clone();
+    let grab = tile_xf(&h, 0).to_screen(8.0, 10.0);
+    let drop = tile_xf(&h, 1).rect.center();
+    drag_along_pressed(&mut h, &[grab, drop], Modifiers::COMMAND, Modifiers::COMMAND);
+    assert_eq!(copy(&h).1.size(), vec2(3.0, 4.0));
+    assert_eq!(*h.state().session.documents()[0].doc, *before, "the Background keeps its pixels");
+}
+
+#[test]
+fn a_background_moves_to_another_tile_with_auto_select_off_and_still_refuses_a_move_in_place() {
+    let mut h = background_harness();
+    h.state_mut().ui.tool = Tool::Move;
+    h.state_mut().ui.tool_options.move_auto_select = false;
+    h.run_steps(2);
+    let grab = tile_xf(&h, 0).to_screen(20.0, 15.0);
+    // 같은 문서 안에서 끝난 끌기: 포토샵의 잠금 메시지, 아무것도 복사되지 않는다.
+    drag_along(&mut h, &[grab, grab + vec2(30.0, 20.0)], Modifiers::NONE);
+    assert_eq!(dest_layers(&h), 1);
+    assert!(h.state().ui.dialogs.iter().any(|d| d.kind == crate::state::DialogKind::Error), "the layer-locked message");
+    h.state_mut().ui.dialogs.clear();
+    h.run_steps(2);
+    let drop = tile_xf(&h, 1).rect.center();
+    drag_along(&mut h, &[grab, drop], Modifiers::NONE);
+    assert_eq!(dest_layers(&h), 2, "dropped on the other tile, the Background is copied");
+    assert!(h.state().ui.dialogs.is_empty(), "no locked message for a transfer");
+}

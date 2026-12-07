@@ -369,6 +369,12 @@ impl PhotocraftApp {
 
     /// Called every frame: shows a queued dialog with `parent` (the window) as its parent, and
     /// continues the action that asked once the answer is in. Its errors go to the status bar.
+    /// 네이티브 열기/저장 패널이 화면에 떠서 답을 기다리는 중인가 (`native_menu` 가 그동안 Edit
+    /// 항목을 AppKit 표준 항목으로 바꿔 패널 입력란이 ⌘V 를 받게 한다).
+    pub(crate) fn native_file_dialog_open(&self) -> bool {
+        self.file_dialog.as_ref().is_some_and(|p| p.request.is_none() && p.answer.is_some() && p.held.is_none())
+    }
+
     pub fn poll_file_dialog(&mut self, ctx: &egui::Context, parent: Option<&eframe::Frame>) {
         let Some(p) = self.file_dialog.as_mut() else { return };
         if p.held.is_some() {
@@ -385,6 +391,8 @@ impl PhotocraftApp {
             if let Some(show) = self.services.file_dialog.as_mut() {
                 show(request, parent, FileDialogReply { tx, ctx: ctx.clone() });
             }
+            // 다음 프레임에 네이티브 메뉴가 패널용 편집 항목으로 바뀌게 한다.
+            ctx.request_repaint();
         }
         let answer = match p.answer.as_ref().map(Receiver::try_recv) {
             Some(Err(TryRecvError::Empty)) => return,

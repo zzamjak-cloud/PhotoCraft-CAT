@@ -69,7 +69,7 @@ pub mod zoom_window_fit;
 #[cfg(test)]
 pub(crate) use cursors::eyedropper_ring_colors;
 pub(crate) use cursors::{
-    alt_picks, alt_samples, color_sampler_cursor, composite_color, lasso_cursor, paint_bucket_cursor, pen_cursor, pencil_cursor_rect, pencil_tip_is_round, pipette_cursor,
+    alt_picks, alt_samples, color_sampler_cursor, composite_color, composite_color_in, lasso_cursor, paint_bucket_cursor, pen_cursor, pencil_cursor_rect, pencil_tip_is_round, pipette_cursor,
     precise_other_cursor, sampler_hover_cursor,
 };
 use cursors::{brush_tip_centre, eyedropper_ring, preview_locator_cursor, visible_crosshair};
@@ -824,7 +824,9 @@ fn handle_dialog_canvas_input(app: &mut PhotocraftApp, input: DialogCanvasInput<
     // or Curves/Levels' targeted gray plane), never the reduced adjustment preview.
     let curves_picking = crate::adjust_dialog::picker_armed(app);
     let replace_picking = crate::filter_dialog::color_eyedropper_armed(app);
-    let picking = input.primary && (crate::color_picker_ui::top(app).is_some() || curves_picking || replace_picking);
+    // 컬러 피커는 2-up 의 다른(비활성) 문서 타일에서도 스포이드다(포토샵). 나머지는 활성 문서 전용.
+    let color_picking = crate::color_picker_ui::top(app).is_some();
+    let picking = (input.primary && (color_picking || curves_picking || replace_picking)) || (!input.primary && color_picking);
     let range_picking =
         input.primary && app.ui.dialogs.last().is_some_and(|d| crate::color_range_ui::owns(&d.fields) && crate::color_range_ui::controls(&d.fields).sampling);
     // Select and Mask's Refine Edge Brush paints on the image.
@@ -946,7 +948,9 @@ fn handle_dialog_canvas_input(app: &mut PhotocraftApp, input: DialogCanvasInput<
         }
         if let Some(p) = crate::dialogs::free_press(input.ctx, input.rect) {
             let d = input.xf.to_doc(p);
-            if curves_picking {
+            if !input.primary {
+                crate::color_picker_ui::sample_at_in(app, Some(input.idx), d[0], d[1]);
+            } else if curves_picking {
                 crate::adjust_dialog::sample_at(app, d[0], d[1]);
             } else if replace_picking {
                 crate::filter_dialog::color_eyedropper_sample(app, d[0], d[1], input.ctx.input(|i| i.modifiers));

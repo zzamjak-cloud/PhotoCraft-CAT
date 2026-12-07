@@ -49,9 +49,10 @@ pub(crate) fn dropped_on(ui: &egui::Ui, button: &egui::Response) -> bool {
 
 /// Effects dragged onto the footer's Delete button, as in Photoshop (#3102): the "Effects" row
 /// clears the layer style, an effect's row deletes just that effect.
-pub(super) fn fx_trash_drop(ui: &egui::Ui, button: &egui::Response, drag: Option<FxDrag>) -> Option<(String, Value)> {
-    let (layer, effect) = drag?;
-    if !dropped_on(ui, button) {
+pub(super) fn fx_trash_drop(ui: &egui::Ui, button: &egui::Response, drag: Option<FxDrag>, doc: photocraft_doc::DocId) -> Option<(String, Value)> {
+    let (layer, effect, source) = drag?;
+    // 다른 문서에서 끌어 온 효과는 이 문서의 레이어가 아니다.
+    if source != doc.0 || !dropped_on(ui, button) {
         return None;
     }
     let params = match effect {
@@ -237,9 +238,10 @@ pub(super) fn layer_drop_zone(
     }
 }
 
-/// An fx row being dragged: the layer it belongs to and the effect index (`None` = the "Effects"
-/// row, all of them).
-pub(super) type FxDrag = (u64, Option<usize>);
+/// An fx row being dragged: the layer it belongs to, the effect index (`None` = the "Effects"
+/// row, all of them) and the document (`DocId`) the layer is in — the drag can end in another
+/// document's Layers panel or canvas (`layer_transfer::begin_fx`).
+pub(super) type FxDrag = (u64, Option<usize>, u64);
 
 /// A mask thumbnail being dragged: the layer and which of its masks (#3113, #3119).
 pub(super) type MaskDrag = (u64, MaskKind);
@@ -268,13 +270,23 @@ pub(super) fn fx_drag_key() -> egui::Id {
 }
 
 /// Start dragging the effects of `layer`: one (`effect`) or all of them.
-pub(super) fn start_fx_drag(ctx: &egui::Context, layer: LayerId, effect: Option<usize>) {
-    ctx.data_mut(|d| d.insert_temp::<FxDrag>(fx_drag_key(), (layer.0, effect)));
+pub(super) fn start_fx_drag(app: &PhotocraftApp, ctx: &egui::Context, layer: &Layer, effect: Option<usize>) {
+    let Some(doc) = app.session.active().map(|st| st.doc.id) else { return };
+    ctx.data_mut(|d| d.insert_temp::<FxDrag>(fx_drag_key(), (layer.id.0, effect, doc.0)));
+    let label = match effect {
+        Some(i) => layer.effects.items.get(i).map(|e| tl!(e.label())).unwrap_or_default(),
+        None => tl!("Effects"),
+    };
+    crate::layer_transfer::begin_fx(ctx, doc, layer.id, effect, label.to_string());
 }
 
 /// While effects are dragged: their name by the pointer, and the copy cursor while ⌥ is held.
 pub(super) fn fx_drag_feedback(ctx: &egui::Context, doc: &photocraft_doc::Document) {
-    let Some((from, effect)) = ctx.data(|d| d.get_temp::<FxDrag>(fx_drag_key())) else { return };
+    let Some((from, effect, source)) = ctx.data(|d| d.get_temp::<FxDrag>(fx_drag_key())) else { return };
+    // 다른 문서의 효과는 `layer_transfer` 가 고스트를 그린다.
+    if source != doc.id.0 {
+        return;
+    }
     let Some(p) = ctx.input(|i| i.pointer.interact_pos()) else { return };
     // `Effect::label` is the English key; translate for the drag ghost like the Layers panel rows.
     let label = match effect {
@@ -289,28 +301,35 @@ pub(super) fn fx_drag_feedback(ctx: &egui::Context, doc: &photocraft_doc::Docume
 
 /// The command for dropping effects of layer `from` on `target`: they move there, or with ⌥ held
 /// on release are copied (Photoshop). `effect` is one effect row, or all effects when `None`.
-fn fx_drop_action(from: u64, effect: Option<usize>, target: LayerId, copy: bool) -> (String, Value) {
+/// `source` is the other document they come from (always copied), `None` for this one.
+pub(crate) fn fx_drop_action(from: u64, effect: Option<usize>, target: LayerId, copy: bool, source: Option<usize>) -> (String, Value) {
     let mut payload = json!({"from": from, "to": target.0, "copy": copy});
-    if let Some(o) = payload.as_object_mut()
-        && let Some(i) = effect
-    {
-        o.insert("effect".into(), json!(i));
+    if let Some(o) = payload.as_object_mut() {
+        if let Some(i) = effect {
+            o.insert("effect".into(), json!(i));
+        }
+        if let Some(d) = source {
+            o.insert("source".into(), json!(d));
+        }
     }
     ("layer.layerStyle.transferEffects".into(), payload)
 }
 
 /// A layer row accepts the fx row being dragged: outlined while the pointer is over it, dropped
 /// on release.
-pub(super) fn fx_drop(ctx: &egui::Context, ui: &egui::Ui, l: &Layer, rect: Rect, actions: &mut Vec<(String, Value)>) {
-    let Some((from, effect)) = ctx.data(|d| d.get_temp::<FxDrag>(fx_drag_key())) else { return };
+pub(super) fn fx_drop(app: &PhotocraftApp, ctx: &egui::Context, ui: &egui::Ui, l: &Layer, rect: Rect, actions: &mut Vec<(String, Value)>) {
+    let Some((from, effect, doc)) = ctx.data(|d| d.get_temp::<FxDrag>(fx_drag_key())) else { return };
     let Some(p) = ctx.input(|i| i.pointer.interact_pos()) else { return };
-    if from == l.id.0 || !rect.contains(p) {
+    // 탭 위에 머물러 다른 문서로 넘어온 드래그: 원본 문서 인덱스를 함께 보낸다.
+    let source = app.session.documents().iter().position(|d| d.doc.id.0 == doc).filter(|&i| Some(i) != app.session.active_index());
+    if (source.is_none() && from == l.id.0) || !rect.contains(p) {
         return;
     }
     let t = Tokens::get(ctx);
     ui.painter().rect_stroke(rect.shrink(1.0), t.radius_sm, Stroke::new(2.0, t.accent), StrokeKind::Inside);
     if ctx.input(|i| i.pointer.any_released()) {
-        actions.push(fx_drop_action(from, effect, l.id, ctx.input(|i| i.modifiers.alt)));
+        actions.push(fx_drop_action(from, effect, l.id, ctx.input(|i| i.modifiers.alt), source));
+        crate::layer_transfer::clear_fx(ctx);
     }
 }
 
@@ -347,7 +366,7 @@ pub(super) fn effect_rows(app: &mut PhotocraftApp, ui: &mut egui::Ui, l: &Layer,
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click_and_drag());
         // Drag the row onto another layer to move its effects there, ⌥-drag to copy them.
         if resp.drag_started() {
-            start_fx_drag(ui.ctx(), l.id, i.checked_sub(1));
+            start_fx_drag(app, ui.ctx(), l, i.checked_sub(1));
         }
         if !ui.is_rect_visible(rect) {
             continue;

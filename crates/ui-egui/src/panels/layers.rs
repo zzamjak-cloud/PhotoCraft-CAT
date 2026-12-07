@@ -414,7 +414,7 @@ pub(super) fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             actions.push((delete.into(), params));
         }
         actions.extend(footer_drop(ui, &trash, footer_drag, "layer.delete"));
-        actions.extend(fx_trash_drop(ui, &trash, fx_footer_drag));
+        actions.extend(fx_trash_drop(ui, &trash, fx_footer_drag, doc.id));
         if let Some(drag) = filter_footer_drag
             && dropped_on(ui, &trash)
         {

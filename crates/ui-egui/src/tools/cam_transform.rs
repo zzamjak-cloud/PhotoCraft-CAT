@@ -60,6 +60,7 @@ pub(crate) fn begin(app: &mut PhotocraftApp, offset: [i32; 2]) -> bool {
         mode: Default::default(),
         content_aware: None,
         skew_v: 0.0,
+        placed: None,
         layers: Vec::new(),
     };
     app.ui.cam_transform = Some(CamTransform { document, revision, offset, frame, gesture: None });

@@ -106,6 +106,13 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String>
     let doc_id = doc.id;
     let finish_ctx = ctx.clone();
     let selected = selected_now(app);
+    let placed = match &layer.content {
+        LayerContent::Smart(sm) if whole && !frame_only && sm.perspective.is_none() => {
+            let [a, b, c, d, ..] = sm.transform.m;
+            Some([[a, b], [c, d]])
+        }
+        _ => None,
+    };
     let finish = move |app: &mut PhotocraftApp, prepared: Prepared| -> Result<(), String> {
         let ctx = &finish_ctx;
         // The document is locked while preparing; still, never open a box on another state (or
@@ -158,6 +165,7 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String>
             mode: Default::default(),
             content_aware: None,
             skew_v: 0.0,
+            placed,
             layers: Vec::new(),
         });
         start_steps(app);
@@ -365,6 +373,7 @@ fn begin_several(app: &mut PhotocraftApp, ctx: &egui::Context, doc: Arc<Document
         mode: Default::default(),
         content_aware: None,
         skew_v: 0.0,
+        placed: None,
         layers: ids.iter().map(|id| id.0).collect(),
     });
     start_steps(app);
@@ -525,6 +534,7 @@ pub(crate) fn begin_content_aware(
         mode: Default::default(),
         content_aware: Some(Default::default()),
         skew_v: 0.0,
+        placed: None,
         layers: Vec::new(),
     });
     start_steps(app);
@@ -654,6 +664,7 @@ fn begin_lone(
         mode: Default::default(),
         content_aware: None,
         skew_v: 0.0,
+        placed: None,
         layers: Vec::new(),
     });
     start_steps(app);
@@ -710,6 +721,7 @@ fn begin_path(app: &mut PhotocraftApp, ctx: &egui::Context, params: serde_json::
         mode: Default::default(),
         content_aware: None,
         skew_v: 0.0,
+        placed: None,
         layers: Vec::new(),
     });
     start_steps(app);
@@ -798,6 +810,7 @@ pub fn begin_selection(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(
         mode: Default::default(),
         content_aware: None,
         skew_v: 0.0,
+        placed: None,
         layers: Vec::new(),
     });
     start_steps(app);

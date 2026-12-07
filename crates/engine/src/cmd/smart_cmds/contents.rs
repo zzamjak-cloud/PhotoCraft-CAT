@@ -24,17 +24,45 @@ pub(super) fn set_source(
     keep_psd: bool,
     make: impl FnOnce(&Metadata, &SmartSource) -> Result<SmartSource>,
 ) -> Result<Value> {
+    set_source_named(s, p, label, keep_psd, false, make)
+}
+
+/// `set_source`; `rename` 이면 대상 레이어 이름을 새 링크 파일명(확장자 제외)으로 바꾼다(포토샵의
+/// Relink to File / Convert to Linked 동작). 같은 취소 단계 안에서 처리한다.
+pub(super) fn set_source_named(
+    s: &mut Session,
+    p: &Value,
+    label: &str,
+    keep_psd: bool,
+    rename: bool,
+    make: impl FnOnce(&Metadata, &SmartSource) -> Result<SmartSource>,
+) -> Result<Value> {
     let id = layer_param(s, p)?;
     let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
     let new = make(&doc.metadata, &smart(doc, id)?.source)?;
-    set_shared_source(s, id, label, keep_psd, new)
+    let name = match (&new, rename) {
+        (SmartSource::Linked { path }, true) => Some(file_stem_of(path)).filter(|n| !n.is_empty()),
+        _ => None,
+    };
+    set_shared_source(s, id, label, keep_psd, new, name)
+}
+
+fn file_stem_of(path: &str) -> String {
+    let file = base_name(path);
+    match file.rfind('.') {
+        Some(i) if i > 0 => file[..i].to_string(),
+        _ => file,
+    }
 }
 
 // Keep the shared-instance transaction out of the per-command source-builder instantiations.
-fn set_shared_source(s: &mut Session, id: LayerId, label: &str, keep_psd: bool, new: SmartSource) -> Result<Value> {
+fn set_shared_source(s: &mut Session, id: LayerId, label: &str, keep_psd: bool, new: SmartSource, name: Option<String>) -> Result<Value> {
     let (parent, contents_id, changed, warnings) = s.edit(label, |doc, _| {
         let contents_id = smart(doc, id)?.contents_id;
         let changed = instances(doc, contents_id);
+        if let Some(name) = name {
+            doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.name = name;
+        }
         let mut warnings = std::collections::BTreeSet::new();
         for &instance in &changed {
             smart_mut(doc, instance)?.source = new.clone();
@@ -72,7 +100,7 @@ pub fn replace_contents_from_bytes(s: &mut Session, p: &Value, file_name: &str, 
 /// Replace Contents from a file's name and bytes: what the desktop and web file pickers hand over.
 pub fn replace_contents_bytes(s: &mut Session, id: LayerId, file_name: &str, bytes: Vec<u8>) -> Result<Value> {
     decode_source(file_name, &bytes)?; // fail before touching the document
-    set_shared_source(s, id, "Replace Contents", false, SmartSource::Embedded { file_name: file_name.to_string(), bytes: Arc::new(bytes) })
+    set_shared_source(s, id, "Replace Contents", false, SmartSource::Embedded { file_name: file_name.to_string(), bytes: Arc::new(bytes) }, None)
 }
 
 /// The file name and bytes of smart object `id`'s contents.

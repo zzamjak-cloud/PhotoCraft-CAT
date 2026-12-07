@@ -21,6 +21,8 @@ pub(super) fn quad_scale(t: &TransformSession) -> f32 {
 /// negating W and H and turning by a half turn cancel out.
 pub(super) fn readout(t: &TransformSession) -> (f64, f64, f64, f64) {
     let p = Parts::of(t);
+    let total = Parts::total(t);
+    let p = Parts { sx: total.sx, sy: total.sy, angle: total.angle, ..p };
     let wrap = |a: f64| {
         let a = a.rem_euclid(std::f64::consts::TAU);
         if a > std::f64::consts::PI { a - std::f64::consts::TAU } else { a }
@@ -70,6 +72,16 @@ impl Parts {
         let skew_v = t.skew_v.to_radians();
         let none = Parts { sx: 1.0, sy: 1.0, angle: 0.0, skew_h: 0.0, skew_v };
         Parts::columns(t).map_or(none, |m| Parts::from_columns(m, skew_v))
+    }
+
+    /// Like [`Parts::of`] but against the source of a smart object (`placed`): the box's change
+    /// composed with the placement it opened on, so W, H and the angle are accumulated.
+    fn total(t: &TransformSession) -> Parts {
+        let skew_v = t.skew_v.to_radians();
+        let (Some(d), Some(p)) = (Parts::columns(t), t.placed) else { return Parts::of(t) };
+        let apply = |v: [f64; 2]| [v[0] * d[0][0] + v[1] * d[1][0], v[0] * d[0][1] + v[1] * d[1][1]];
+        let m = [apply(p[0]), apply(p[1])];
+        if m.iter().flatten().all(|v| v.is_finite()) { Parts::from_columns(m, skew_v) } else { Parts::of(t) }
     }
 
     pub(super) fn from_columns([c0, c1]: [[f64; 2]; 2], skew_v: f64) -> Parts {
@@ -418,7 +430,11 @@ pub(crate) fn position_size_fields(app: &mut PhotocraftApp, ui: &mut egui::Ui, t
     // W and H in the unit picked from their right-click menu: the scale in percent, or the box's
     // length (Photoshop's units, at the document's resolution).
     let u = size_unit(app);
-    let (side_w, side_h) = (t.rect[2] - t.rect[0], t.rect[3] - t.rect[1]);
+    let (mut side_w, mut side_h) = (t.rect[2] - t.rect[0], t.rect[3] - t.rect[1]);
+    if let Some([c0, c1]) = t.placed {
+        // A smart object's 100 % is its source's size, not the box it opened with.
+        (side_w, side_h) = (side_w / c0[0].hypot(c0[1]).max(1e-9), side_h / c1[0].hypot(c1[1]).max(1e-9));
+    }
     let (wlim, hlim) = (scale_limit_pct(side_w), scale_limit_pct(side_h));
     let (wlim_u, hlim_u) = (size_shown(&u, f64::from(wlim), side_w), size_shown(&u, f64::from(hlim), side_h));
     let (mut w, mut h) = (size_shown(&u, sx, side_w), size_shown(&u, sy, side_h));

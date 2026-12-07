@@ -24,6 +24,7 @@ fn session(quad: [[f64; 2]; 4]) -> TransformSession {
         mode: TransformMode::Free,
         content_aware: None,
         skew_v: 0.0,
+        placed: None,
         layers: Vec::new(),
     }
 }

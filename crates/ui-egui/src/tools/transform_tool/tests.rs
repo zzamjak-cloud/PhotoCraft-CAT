@@ -16,6 +16,7 @@ pub(super) fn session() -> TransformSession {
         mode: Default::default(),
         content_aware: None,
         skew_v: 0.0,
+        placed: None,
         layers: Vec::new(),
     }
 }
@@ -4153,4 +4154,82 @@ fn a_waiting_new_layer_click_keeps_the_layer_it_was_made_on() {
     let at = |id| order.iter().position(|l| *l == id).unwrap();
     assert_eq!(at(new), at(placed) + 1, "the new layer sits right above the layer selected at the click: {order:?}");
     assert_eq!(st.active_layer, Some(new));
+}
+
+/// Smart object with a 16 px square, optionally with its source turned into a link.
+fn smart_app(linked: bool) -> PhotocraftApp {
+    let mut app = app_with_square(64, photocraft_geom::Rect::new(8, 8, 24, 24));
+    app.session.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    if linked {
+        app.session
+            .edit("link", |doc, a| {
+                if let Some(LayerContent::Smart(sm)) = doc.layer_mut(a.unwrap()).map(|l| &mut l.content) {
+                    sm.source = photocraft_doc::SmartSource::Linked { path: "/nonexistent/photocat-test.png".into() };
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    app
+}
+
+fn smart_scale(app: &PhotocraftApp) -> f64 {
+    let st = app.session.active().unwrap();
+    match &st.doc.layer(st.active_layer.unwrap()).unwrap().content {
+        LayerContent::Smart(sm) => sm.transform.m[0].hypot(sm.transform.m[1]),
+        _ => panic!("not a smart object"),
+    }
+}
+
+fn smart_scale_is_kept_across_transforms(linked: bool) {
+    let ctx = egui::Context::default();
+    let mut app = smart_app(linked);
+    let origin = smart_scale(&app);
+    begin(&mut app, &ctx).unwrap();
+    let (w, h, _, _) = options_bar::readout(app.ui.transform.as_ref().unwrap());
+    assert!((w - origin * 100.0).abs() < 1e-6 && (h - origin * 100.0).abs() < 1e-6, "first box: {w} x {h}");
+    scale_about_pivot(&mut app, 0.5, 0.5);
+    commit(&mut app);
+    assert!((smart_scale(&app) - origin * 0.5).abs() < 1e-6, "{}", smart_scale(&app));
+    begin(&mut app, &ctx).unwrap();
+    let (w, h, _, _) = options_bar::readout(app.ui.transform.as_ref().unwrap());
+    assert!((w - 50.0 * origin).abs() < 1e-6 && (h - 50.0 * origin).abs() < 1e-6, "second box: {w} x {h}");
+    // Typing 100 % in W and H.
+    scale_about_pivot(&mut app, 100.0 / w * origin, 100.0 / h * origin);
+    commit(&mut app);
+    assert!((smart_scale(&app) - origin).abs() < 1e-6, "{}", smart_scale(&app));
+}
+
+#[test]
+fn an_embedded_smart_object_remembers_its_scale() {
+    smart_scale_is_kept_across_transforms(false);
+}
+
+#[test]
+fn a_linked_smart_object_remembers_its_scale() {
+    smart_scale_is_kept_across_transforms(true);
+}
+
+#[test]
+fn a_smart_object_remembers_its_rotation() {
+    let ctx = egui::Context::default();
+    let mut app = smart_app(false);
+    begin(&mut app, &ctx).unwrap();
+    rotate_about_pivot(&mut app, 30f64.to_radians());
+    commit(&mut app);
+    begin(&mut app, &ctx).unwrap();
+    let (_, _, angle, _) = options_bar::readout(app.ui.transform.as_ref().unwrap());
+    assert!((angle - 30.0).abs() < 1e-6, "angle {angle}");
+}
+
+#[test]
+fn a_pixel_layer_still_starts_at_100_percent() {
+    let ctx = egui::Context::default();
+    let mut app = app_with_square(64, photocraft_geom::Rect::new(8, 8, 24, 24));
+    begin(&mut app, &ctx).unwrap();
+    scale_about_pivot(&mut app, 0.5, 0.5);
+    commit(&mut app);
+    begin(&mut app, &ctx).unwrap();
+    let (w, h, _, _) = options_bar::readout(app.ui.transform.as_ref().unwrap());
+    assert!((w - 100.0).abs() < 1e-6 && (h - 100.0).abs() < 1e-6);
 }

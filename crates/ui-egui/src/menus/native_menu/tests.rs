@@ -626,3 +626,16 @@ fn opening_or_closing_a_workspace_without_input_rebuilds_the_menus() {
     app.distort.gallery = None;
     assert_eq!(state_hash(&app, None), closed, "and come back when it is cancelled");
 }
+
+/// 열기/저장 패널이 떠 있는 동안 ⌘V 가 패널의 경로 입력란에 가도록 Edit 항목이 AppKit 표준 항목이 된다.
+#[test]
+fn a_native_file_dialog_gets_the_standard_edit_items() {
+    let mut bar = layout(true).bar;
+    let has = |bar: &MenuBar, id: &str| bar.find(id).is_some();
+    assert!(has(&bar, "edit.paste") && has(&bar, "edit.copy") && has(&bar, "edit.cut"));
+    use_system_edit_items(&mut bar);
+    assert!(!has(&bar, "edit.paste") && !has(&bar, "edit.copy") && !has(&bar, "edit.cut") && !has(&bar, "select.all"));
+    let edit = bar.menus.iter().find(|m| m.title == "Edit").unwrap();
+    assert!(edit.children.contains(&Node::Standard(Standard::Paste)));
+    assert!(edit.children.contains(&Node::Standard(Standard::Copy)));
+}

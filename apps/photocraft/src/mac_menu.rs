@@ -151,6 +151,10 @@ impl MacMenu {
                         Standard::Zoom => PredefinedMenuItem::maximize(Some(photocraft_ui_egui::i18n::t("Zoom"))),
                         Standard::BringAllToFront => PredefinedMenuItem::bring_all_to_front(None),
                         Standard::CloseWindow => PredefinedMenuItem::close_window(None),
+                        Standard::Cut => PredefinedMenuItem::cut(Some(photocraft_ui_egui::i18n::t("Cut"))),
+                        Standard::Copy => PredefinedMenuItem::copy(Some(photocraft_ui_egui::i18n::t("Copy"))),
+                        Standard::Paste => PredefinedMenuItem::paste(Some(photocraft_ui_egui::i18n::t("Paste"))),
+                        Standard::SelectAll => PredefinedMenuItem::select_all(Some(photocraft_ui_egui::i18n::t("Select All"))),
                     };
                     let _ = sub.append(&p);
                 }

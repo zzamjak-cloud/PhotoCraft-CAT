@@ -218,9 +218,20 @@ fn pattern_fill_converts_to_editable_smart_object_without_losing_its_pattern() {
 }
 
 #[test]
-fn empty_layer_cannot_be_converted() {
-    let mut s = session(8);
-    assert!(s.execute("layer.smartObjects.convertToSmartObject", json!({})).is_err());
+fn empty_layer_converts_to_an_empty_document_sized_smart_object() {
+    for depth in DEPTHS {
+        let mut s = session(depth);
+        assert!(s.is_enabled("layer.smartObjects.convertToSmartObject"));
+        let id = convert(&mut s);
+        let sm = active_smart(&s);
+        assert_eq!(sm.transform, Affine::translate(0.0, 0.0));
+        // 변환 후 렌더·스케일·저장 왕복에서도 패닉 없이 빈 채로 남는다.
+        s.execute("layer.smartObjects.updateModifiedContent", json!({"layer": id})).ok();
+        s.execute("layer.smartObjects.resetTransform", json!({"layer": id})).unwrap();
+        s.execute("layer.smartObjects.editContents", json!({"layer": id})).unwrap();
+        s.execute("layer.smartObjects.saveContents", json!({})).ok();
+        assert!(flat(&s).iter().all(|p| p[3] == 0.0));
+    }
 }
 
 #[test]
@@ -889,6 +900,29 @@ fn export_replace_and_linked_contents() {
     // Missing linked file: re-rendering fails cleanly and changes nothing.
     s.execute("layer.smartObjects.relinkToFile", json!({"path": dir.join("gone.png").to_str().unwrap()})).unwrap_err();
     assert!(matches!(active_smart(&s).source, SmartSource::Embedded { .. }));
+}
+
+#[test]
+fn linking_renames_the_layer_to_the_file_name_without_extension() {
+    let dir = std::env::temp_dir().join(format!("pc-link-name-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = session(8);
+    paint(&mut s);
+    convert(&mut s);
+    let id = s.active().unwrap().active_layer.unwrap();
+    let linked = dir.join("hero.v2.png");
+    s.execute("layer.smartObjects.convertToLinked", json!({"path": linked.to_str().unwrap()})).unwrap();
+    assert_eq!(s.active().unwrap().doc.layer(id).unwrap().name, "hero.v2");
+    let other = dir.join("villain.png");
+    std::fs::copy(&linked, &other).unwrap();
+    s.execute("layer.smartObjects.relinkToFile", json!({"path": other.to_str().unwrap()})).unwrap();
+    assert_eq!(s.active().unwrap().doc.layer(id).unwrap().name, "villain");
+    s.undo();
+    assert_eq!(s.active().unwrap().doc.layer(id).unwrap().name, "hero.v2");
+    // Place Linked 도 파일명(확장자 제외)으로 이름을 붙인다.
+    s.execute("file.placeLinked", json!({"path": other.to_str().unwrap()})).unwrap();
+    assert_eq!(s.active().unwrap().doc.layer(s.active().unwrap().active_layer.unwrap()).unwrap().name, "villain");
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

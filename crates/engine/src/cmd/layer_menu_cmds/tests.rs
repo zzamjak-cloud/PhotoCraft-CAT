@@ -960,3 +960,23 @@ fn decontamination_alpha_keeps_missing_source_alpha_only_inside_bounds() {
         assert_eq!(alpha.sample_channel(x, y, 0), 0.0);
     }
 }
+
+#[test]
+fn transfer_effects_copies_from_another_document_without_touching_it() {
+    let mut s = session(8, "rgb");
+    s.execute("layer.new.layer", json!({})).unwrap();
+    let a = active(&s).id;
+    s.execute("layer.layerStyle.dropShadow", json!({})).unwrap();
+    s.execute("layer.layerStyle.colorOverlay", json!({"color": "#ff8000"})).unwrap();
+    s.execute("file.new", json!({"width": 8, "height": 8})).unwrap();
+    s.execute("layer.new.layer", json!({})).unwrap();
+    let b = active(&s).id;
+    let source_history = s.documents()[0].history.past_len();
+    // 이동(copy=false)을 요청해도 다른 문서에서는 복사된다.
+    s.execute("layer.layerStyle.transferEffects", json!({"source": 0, "from": a.0, "to": b.0, "effect": 1})).unwrap();
+    let dst = s.active().unwrap().doc.layer(b).unwrap().effects.items.iter().map(Effect::label).collect::<Vec<_>>();
+    assert_eq!(dst, vec!["Color Overlay"]);
+    assert_eq!(s.documents()[0].doc.layer(a).unwrap().effects.items.len(), 2);
+    assert_eq!(s.documents()[0].history.past_len(), source_history);
+    assert!(s.execute("layer.layerStyle.transferEffects", json!({"source": 9, "from": a.0, "to": b.0})).is_err());
+}

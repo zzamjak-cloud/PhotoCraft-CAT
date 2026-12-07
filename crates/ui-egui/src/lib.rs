@@ -395,6 +395,10 @@ pub struct PhotocraftApp {
     /// A Move-tool press landed on a locked layer: the first pointer move shows Photoshop's
     /// message (`move_lock`), a plain click shows nothing.
     pub(crate) move_blocked: bool,
+    /// 잠긴 레이어(배경 등)를 선택 영역 없이 Move 툴로 누른 자리, 그 뒤 포인터가 움직였는지, 끌 레이어
+    /// (`None`: 활성 레이어). 다른 문서에 놓으면 복사되고(`layer_transfer`), 같은 문서에서 끝나면
+    /// 잠금 메시지가 뜨거나(Auto-Select 꺼짐) 레이어 선택 상자가 된다(켜짐).
+    pub(crate) locked_move: Option<([f64; 2], bool, Option<u64>)>,
     /// The tool pointer events go to this frame when it isn't the selected one: the Move tool
     /// while ⌘ is held (`hold_keys::cmd_moves`). Set by the canvas for its gestures, never saved.
     pub(crate) tool_override: Option<state::Tool>,

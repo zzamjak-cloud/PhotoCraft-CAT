@@ -234,6 +234,7 @@ pub fn layers_to_smart(doc: &Document, name: &str, layers: Vec<Layer>) -> Result
         // Nested PSD placed layers find their embedded files here.
         sub.metadata.psd_global_blocks = doc.metadata.psd_global_blocks.clone();
     }
+    let layers_all_visible = layers.iter().all(|l| l.visible);
     let has_fx = layers.iter().any(|l| any_layer(l, &|x| x.effects.enabled && !x.effects.items.is_empty()));
     let region = layers.iter().map(|l| subtree_bounds(l, canvas)).fold(canvas, |a, b| a.union(&b)).inflate(if has_fx { 256 } else { 0 });
     sub.layers = layers;
@@ -248,7 +249,12 @@ pub fn layers_to_smart(doc: &Document, name: &str, layers: Vec<Layer>) -> Result
         }
     }
     if b.is_empty() {
-        return Err(other("the layer is empty, so there is nothing to convert"));
+        // 보이는 레이어가 픽셀만 없는 경우는 포토샵처럼 문서 크기의 빈 스마트 오브젝트가 된다.
+        // 숨김 레이어만 있으면 변환할 내용이 없다고 거부한다.
+        if !layers_all_visible {
+            return Err(other("the layer is empty, so there is nothing to convert"));
+        }
+        b = canvas;
     }
     let fmt = doc.pixel_format();
     let mut cache = buffer_to_surface(&buf, fmt);

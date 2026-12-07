@@ -103,6 +103,37 @@ pub enum Standard {
     Zoom,
     BringAllToFront,
     CloseWindow,
+    /// AppKit 표준 편집 항목(`cut:` `copy:` `paste:` `selectAll:`): 네이티브 파일 대화상자가 떠 있는
+    /// 동안 앱의 Edit 항목 대신 들어가, ⌘X/⌘C/⌘V/⌘A 가 대화상자의 경로 입력란에 간다.
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// 네이티브 파일 대화상자가 떠 있는 동안 표준 편집 항목으로 바뀌는 앱 명령.
+const SYSTEM_EDIT: [(&str, Standard); 4] =
+    [("edit.cut", Standard::Cut), ("edit.copy", Standard::Copy), ("edit.paste", Standard::Paste), ("select.all", Standard::SelectAll)];
+
+/// 앱의 잘라내기·복사·붙여넣기·모두 선택 항목을 AppKit 표준 항목으로 바꾼다. 앱 항목은 키를
+/// PhotoCraft 로 돌려보내므로, 그대로 두면 열기/저장 패널의 입력란에 붙여넣을 수 없다.
+pub fn use_system_edit_items(bar: &mut MenuBar) {
+    fn walk(nodes: &mut [Node]) {
+        for node in nodes {
+            match node {
+                Node::Item(it) => {
+                    if let Some((_, s)) = SYSTEM_EDIT.iter().find(|(id, _)| *id == it.id) {
+                        *node = Node::Standard(*s);
+                    }
+                }
+                Node::Submenu { children, .. } => walk(children),
+                _ => {}
+            }
+        }
+    }
+    for m in &mut bar.menus {
+        walk(&mut m.children);
+    }
 }
 
 /// Hide PhotoCraft: a custom item (the predefined one always takes ⌘H, which is View › Extras).
@@ -777,7 +808,10 @@ pub fn sync(app: &mut PhotocraftApp, ctx: &egui::Context) {
     for it in &mut items {
         it.enabled = if capturing && it.shortcut.is_some() { true } else { it.enabled && crate::menus::modal_allows(app, &it.id) };
     }
-    let layout = app_layout(app, &items, lang, &app.session.prefs().interface.language);
+    let mut layout = app_layout(app, &items, lang, &app.session.prefs().interface.language);
+    if app.native_file_dialog_open() {
+        use_system_edit_items(&mut layout.bar);
+    }
     let Some(menu) = app.services.native_menu.as_mut() else { return };
     if !menu.logged {
         for c in &layout.clashes {
@@ -818,6 +852,7 @@ pub(crate) fn state_hash(app: &PhotocraftApp, input: Option<u64>) -> u64 {
     (&ui.recent_files, &ui.workspace, ui.palette_open, ui.transform.is_some(), ui.text_edit.is_some(), ui.dialogs.len()).hash(&mut h);
     (app.discard.is_some(), app.camera_raw.is_some(), crate::distort_ui::modal_workspace(app)).hash(&mut h);
     crate::prefs_ui::capturing_shortcut(app).hash(&mut h);
+    app.native_file_dialog_open().hash(&mut h);
     // Edit / Clear Selected Guides are enabled only while a guide is selected.
     crate::guide_select::selected(app).hash(&mut h);
     serde_json::to_string(&(&ui.panels, &ui.extras, &ui.view, ui.theme, ui.tool)).unwrap_or_default().hash(&mut h);

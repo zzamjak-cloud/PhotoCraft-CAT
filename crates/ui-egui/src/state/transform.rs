@@ -77,6 +77,12 @@ pub struct TransformSession {
     /// children).
     #[serde(default)]
     pub layers: Vec<u64>,
+    /// Smart object: the linear part of its placement (source px to document px) when the box
+    /// opened, as the columns of the images of the source's X and Y axes. The options bar reads
+    /// W, H and the angle against the source (Photoshop keeps the accumulated scale), not
+    /// against this session's starting box.
+    #[serde(default)]
+    pub placed: Option<[[f64; 2]; 2]>,
 }
 
 /// Content-Aware Scale's options bar: Amount, Protect and Protect Skin Tones.

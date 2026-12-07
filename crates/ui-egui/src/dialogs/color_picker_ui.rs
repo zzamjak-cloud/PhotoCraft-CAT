@@ -383,8 +383,17 @@ pub fn top(app: &PhotocraftApp) -> Option<u64> {
 /// Eyedropper: the top Color Picker's new colour becomes the image's composite colour at document
 /// point (x, y). Off the image or over transparency nothing changes.
 pub fn sample_at(app: &mut PhotocraftApp, x: f64, y: f64) {
+    sample_at_in(app, None, x, y);
+}
+
+/// [`sample_at`] on document `doc` (`None`: the active one): 포토샵처럼 다른 문서 창도 스포이드가 된다.
+pub fn sample_at_in(app: &mut PhotocraftApp, doc: Option<usize>, x: f64, y: f64) {
     let Some(id) = top(app) else { return };
-    let Some(rgb) = crate::canvas::composite_color(app, x, y) else { return };
+    let rgb = match doc.filter(|&d| Some(d) != app.session.active_index()) {
+        Some(d) => crate::canvas::composite_color_in(app, d, x, y),
+        None => crate::canvas::composite_color(app, x, y),
+    };
+    let Some(rgb) = rgb else { return };
     if let Some(d) = app.ui.dialog_mut(id) {
         set_rgb(&mut d.fields, rgb, Keep::Nothing);
     }

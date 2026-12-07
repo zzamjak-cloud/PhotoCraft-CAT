@@ -755,16 +755,31 @@ fn transfer_effects(s: &mut Session, p: &Value) -> Result<Value> {
     let id_of = |key: &str| p.get(key).and_then(Value::as_u64).map(LayerId).ok_or_else(|| bad(CMD, format!("`{key}` must be a layer id")));
     let from = id_of("from")?;
     let to = id_of("to")?;
-    if from == to {
+    // `source`: 효과를 가져올 다른 열린 문서(인덱스). 다른 문서에서 끌어 온 효과는 항상 복사한다(포토샵).
+    let source = match p.get("source") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|&i| i < s.documents().len())
+                .ok_or_else(|| bad(CMD, "`source` must be an open document index"))?,
+        ),
+    };
+    let cross = source.is_some_and(|i| Some(i) != s.active_index());
+    if from == to && !cross {
         return Err(bad(CMD, "the effects are already on that layer"));
     }
-    let copy = p.get("copy").and_then(Value::as_bool).unwrap_or(false);
+    let copy = cross || p.get("copy").and_then(Value::as_bool).unwrap_or(false);
     let index = match p.get("effect") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_u64().and_then(|i| usize::try_from(i).ok()).ok_or_else(|| bad(CMD, "`effect` must be an effect index"))?),
     };
     let d = s.active().ok_or(EngineError::NoDocument)?;
-    let src = d.doc.layer(from).ok_or(EngineError::NoLayer(from))?;
+    let src_doc = match source.filter(|_| cross) {
+        Some(i) => &s.documents().get(i).ok_or(EngineError::NoDocument)?.doc,
+        None => &d.doc,
+    };
+    let src = src_doc.layer(from).ok_or(EngineError::NoLayer(from))?;
     d.doc.layer(to).ok_or(EngineError::NoLayer(to))?;
     let payload = match index {
         Some(i) => {
@@ -1080,7 +1095,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "layer.layerStyle.transferEffects",
             "Move Layer Effects",
             [],
-            r##"{"from":id,"to":id,"effect":index? (default: all effects),"copy":bool=false}"##,
+            r##"{"from":id,"to":id,"effect":index? (default: all effects),"copy":bool=false,"source":index? (another open document to copy from; always copies)}"##,
             has_doc,
             transfer_effects
         ),

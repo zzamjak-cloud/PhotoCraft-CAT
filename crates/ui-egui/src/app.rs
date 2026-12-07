@@ -57,6 +57,7 @@ impl PhotocraftApp {
             drag: None,
             cancelled_vector_drag: false,
             move_blocked: false,
+            locked_move: None,
             tool_override: None,
             live_stroke: None,
             committed_stroke: None,
