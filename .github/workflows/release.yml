@@ -92,9 +92,11 @@ jobs:
           path: craft-i18n
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      # release-cache.yml 이 main 에 저장한 캐시를 쓴다. 태그에서 저장한 캐시는 다음 태그가 못 쓰므로 main 에서만 저장한다.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-macos
+          shared-key: release-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and package
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
@@ -137,9 +139,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      # release-cache.yml 이 main 에 저장한 캐시를 쓴다. 태그에서 저장한 캐시는 다음 태그가 못 쓰므로 main 에서만 저장한다.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-windows
+          shared-key: release-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
       - name: Build and package
