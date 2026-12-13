@@ -276,6 +276,8 @@ pub fn option_keys(tool: Tool) -> &'static [&'static str] {
         | Tool::HistoryBrush
         | Tool::PathSelection
         | Tool::DirectSelection
+        | Tool::ShapeBuilder
+        | Tool::Knife
         | Tool::SliceSelect
         | Tool::AddAnchorPoint
         | Tool::DeleteAnchorPoint

@@ -53,3 +53,8 @@ crates/ui-egui/src/canvas.rs	fn close_lasso_border_at\(	라소 Ctrl/Cmd+클릭�
 crates/ui-egui/src/cat/features/path_tools.rs	pub fn run_join\(	CAT VECTOR Path 도구(Clean Up·Join·Average·Extend·Split Dashes 등)
 crates/ui-egui/src/cat/features/shape_tools.rs	pub fn run_blend\(	CAT VECTOR Shape 도구(Divide Below·Corners·Blend·Transform Each·Align to Key)
 crates/ui-egui/src/cat/features/path_effects.rs	pub fn run_width_profile\(	CAT VECTOR Effects 도구(Zig Zag·Roughen·Pucker&Bloat·Twist·Recognize·Width Profile)
+crates/ui-egui/src/state/tool.rs	ShapeBuilder	CAT VECTOR Shape Builder·Knife 도구 변형
+crates/ui-egui/src/panels/toolbar.rs	Tool::ShapeBuilder, Tool::Knife	CAT VECTOR 도구 슬롯
+crates/ui-egui/src/cat/features/shape_builder.rs	pub fn run_shape_builder\(	CAT VECTOR Shape Builder 도구 지오메트리
+crates/ui-egui/src/cat/features/knife.rs	pub fn run_knife\(	CAT VECTOR Knife 도구 지오메트리
+crates/ui-egui/src/tools/cat_vector_tools.rs	pub fn pointer\(	CAT VECTOR 캔버스 도구 입력·오버레이

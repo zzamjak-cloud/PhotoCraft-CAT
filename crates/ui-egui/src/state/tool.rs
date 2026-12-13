@@ -67,6 +67,10 @@ pub enum Tool {
     ConvertPoint,
     PathSelection,
     DirectSelection,
+    /// CAT VECTOR: Illustrator Shape Builder (faces of the selected shapes, drag to unite, ⌥ to erase).
+    ShapeBuilder,
+    /// CAT VECTOR: Illustrator Knife (freehand cut of shapes).
+    Knife,
     Rectangle,
     EllipseShape,
     Triangle,
@@ -81,7 +85,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 69] = [
+    pub const ALL: [Tool; 71] = [
         Tool::Move,
         Tool::Artboard,
         Tool::RectMarquee,
@@ -141,6 +145,8 @@ impl Tool {
         Tool::ConvertPoint,
         Tool::PathSelection,
         Tool::DirectSelection,
+        Tool::ShapeBuilder,
+        Tool::Knife,
         Tool::Rectangle,
         Tool::EllipseShape,
         Tool::Triangle,
@@ -217,6 +223,8 @@ impl Tool {
             Tool::ConvertPoint => "Convert Point Tool",
             Tool::PathSelection => "Path Selection Tool",
             Tool::DirectSelection => "Direct Selection Tool",
+            Tool::ShapeBuilder => "Shape Builder Tool",
+            Tool::Knife => "Knife Tool",
             Tool::Rectangle => "Rectangle Tool",
             Tool::EllipseShape => "Ellipse Tool",
             Tool::Triangle => "Triangle Tool",
@@ -292,6 +300,8 @@ impl Tool {
             // In the Pen flyout, but P never reaches them.
             Tool::AddAnchorPoint | Tool::DeleteAnchorPoint | Tool::ConvertPoint => ' ',
             Tool::PathSelection | Tool::DirectSelection => 'A',
+            // 'M'(마키)·'A' 그룹과 충돌하므로 단축키 없음
+            Tool::ShapeBuilder | Tool::Knife => '\0',
             Tool::Rectangle | Tool::EllipseShape | Tool::Triangle | Tool::Polygon | Tool::Star | Tool::Line | Tool::CustomShape => 'U',
         }
     }

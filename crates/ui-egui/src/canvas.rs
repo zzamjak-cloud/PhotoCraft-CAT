@@ -1758,6 +1758,8 @@ fn eyedropper_owns_image(app: &PhotocraftApp) -> bool {
 /// pointer position over another window paints nothing, then a guide under the pointer, then the
 /// tool's own cursor.
 fn draw_canvas_tool_cursor(app: &mut PhotocraftApp, ui: &mut egui::Ui, input: &CanvasOverlayInput<'_>, resizing: bool) {
+    // Shape Builder 의 호버 면 캐시는 오버레이를 그리기 전에 맞춘다 (선택이 없으면 조용히 비운다)
+    let _ = crate::cat_vector_tools::refresh(app);
     let ctx = input.ctx;
     let xf = input.xf;
     let response = input.response;
@@ -2053,6 +2055,8 @@ fn draw_default_tool_cursor(app: &mut PhotocraftApp, ui: &mut egui::Ui, input: &
         {
             egui::CursorIcon::Crosshair
         }
+        Tool::ShapeBuilder | Tool::Knife if precise_other_cursor(app) => egui::CursorIcon::Crosshair,
+        Tool::ShapeBuilder | Tool::Knife => cursors::cat_vector_cursor(ui.ctx(), tool, p),
         // Path Selection: 툴바 아이콘 그대로.
         Tool::PathSelection if precise_other_cursor(app) => egui::CursorIcon::Crosshair,
         Tool::PathSelection => cursors::path_selection_cursor(ui.ctx(), p),

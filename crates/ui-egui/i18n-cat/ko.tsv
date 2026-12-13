@@ -12,3 +12,5 @@
 	{app} {new} is available. You have {current}.	{app} {new} 버전을 사용할 수 있습니다. 현재 버전은 {current}입니다.
 	The last update was not installed: {reason}	지난 업데이트가 설치되지 않았습니다: {reason}
 	You'll be asked to save your documents before the app restarts.	앱을 다시 시작하기 전에 문서 저장 여부를 묻습니다.
+Shape Builder Tool	셰이프 빌더 도구
+Knife Tool	칼 도구

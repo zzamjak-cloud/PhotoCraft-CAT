@@ -164,6 +164,13 @@ pub(crate) fn path_selection_cursor(ctx: &egui::Context, p: Pos2) -> egui::Curso
     egui::CursorIcon::None
 }
 
+/// Shape Builder · Knife 커서: 툴바 아이콘을 핫스팟(Shape Builder 는 중심, Knife 는 칼끝)에 맞춰 그린다.
+pub(crate) fn cat_vector_cursor(ctx: &egui::Context, tool: Tool, p: Pos2) -> egui::CursorIcon {
+    let hot = if tool == Tool::Knife { vec2(3.0, 21.0) } else { vec2(12.0, 12.0) };
+    crate::icons::cursor(ctx, crate::icons::tool_icon(tool), p, hot / 24.0, 22.0);
+    egui::CursorIcon::None
+}
+
 /// The Color Sampler's cursor over an existing sampler point: the arrow with the sampler target,
 /// or with Alt the arrow with scissors (#11744).
 pub(crate) fn sampler_hover_cursor(ctx: &egui::Context, p: Pos2, alt: bool) -> egui::CursorIcon {

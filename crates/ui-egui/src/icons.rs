@@ -175,6 +175,8 @@ pub fn tool_icon(t: Tool) -> &'static str {
         Tool::DeleteAnchorPoint => "pen-delete-anchor",
         Tool::ConvertPoint => "convert-point",
         Tool::PathSelection => "mouse-pointer-2",
+        Tool::ShapeBuilder => "shape-builder",
+        Tool::Knife => "knife",
         Tool::DirectSelection => "direct-select",
         Tool::Rectangle => "rectangle-horizontal",
         Tool::EllipseShape => "circle",

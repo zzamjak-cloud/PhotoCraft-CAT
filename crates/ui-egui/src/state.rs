@@ -437,6 +437,9 @@ pub struct UiState {
     /// The bounding box of several selected shape layers, a handle being dragged.
     #[serde(skip)]
     pub shape_box: Option<crate::shape_bounds_box::Drag>,
+    /// CAT VECTOR Shape Builder / Knife: 드래그와 면 캐시.
+    #[serde(skip)]
+    pub cat_vector: crate::cat_vector_tools::State,
     /// Selected row in the Paths panel ("work" or a saved path name).
     #[serde(default)]
     pub selected_path: Option<String>,
@@ -707,6 +710,7 @@ impl Default for UiState {
             type_path_drag: None,
             type_path_geometry_cache: Default::default(),
             shape_box: None,
+            cat_vector: Default::default(),
             selected_path: None,
             hidden_work_path: None,
             panels: Panels::default(),
@@ -883,7 +887,7 @@ mod tests {
         assert!(!Tool::RedEye.is_brushlike());
         assert_eq!(Tool::from_name("patternStamp"), Some(Tool::PatternStamp));
         assert_eq!(Tool::from_name("Pattern Stamp Tool"), Some(Tool::PatternStamp));
-        assert_eq!(Tool::ALL.len(), 69);
+        assert_eq!(Tool::ALL.len(), 71);
     }
 
     fn vector_tool_names_parse() {

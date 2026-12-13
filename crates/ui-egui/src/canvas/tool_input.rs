@@ -201,6 +201,10 @@ fn filter_event_before_tool(
     if crate::shape_bounds_box::pointer(app, raw, mods) {
         return None;
     }
+    // CAT VECTOR: Shape Builder · Knife
+    if crate::cat_vector_tools::pointer(app, raw, mods) {
+        return None;
+    }
     // Direct Selection, and the Pen's ⌘ (Direct Selection) and ⌥ (Convert Point) modes (#790).
     let xf = view.map(|v| v.xf);
     let viewport = view.and_then(|v| v.viewport);

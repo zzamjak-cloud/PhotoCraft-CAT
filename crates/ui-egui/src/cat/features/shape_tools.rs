@@ -72,7 +72,7 @@ pub enum Axis {
 }
 
 /// 선택한 셰이프 레이어 (아래→위). 하나도 없으면 오류.
-fn selected_shapes(app: &PhotocraftApp) -> CatResult<Vec<LayerInfo>> {
+pub(super) fn selected_shapes(app: &PhotocraftApp) -> CatResult<Vec<LayerInfo>> {
     let mut v: Vec<LayerInfo> = selected_layers(app)?.into_iter().filter(|l| l.kind == LayerKind::Shape).collect();
     // selected_layers 는 패널 순서(위→아래)
     v.reverse();
@@ -82,7 +82,7 @@ fn selected_shapes(app: &PhotocraftApp) -> CatResult<Vec<LayerInfo>> {
     Ok(v)
 }
 
-fn fill_options(app: &PhotocraftApp, id: LayerId, name: Option<String>) -> CatResult<ShapeOptions> {
+pub(super) fn fill_options(app: &PhotocraftApp, id: LayerId, name: Option<String>) -> CatResult<ShapeOptions> {
     Ok(ShapeOptions {
         name,
         fill: shape::get_shape_fill_color(app, id).ok(),
@@ -91,7 +91,7 @@ fn fill_options(app: &PhotocraftApp, id: LayerId, name: Option<String>) -> CatRe
     })
 }
 
-fn is_substantial(path: &PathData) -> bool {
+pub(super) fn is_substantial(path: &PathData) -> bool {
     !path.is_empty() && area(path, FillRule::NonZero) > MIN_PIECE_AREA
 }
 

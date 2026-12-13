@@ -724,6 +724,11 @@ fn handle_pen_and_work_path_keys(app: &mut PhotocraftApp, ctx: &egui::Context, f
         crate::shape_bounds_box::cancel(app);
         return true;
     }
+    // CAT VECTOR 도구 드래그: Esc 로 취소
+    if app.ui.cat_vector.dragging() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        crate::cat_vector_tools::cancel(app);
+        return true;
+    }
     // Anchors picked with Direct Selection (or a Shape tool's ⌘): ⌫/Delete removes those anchors, not the layer.
     if crate::direct_select::delete_key(app, ctx, focus) {
         return true;

@@ -160,6 +160,8 @@ pub static ICONS: &[(&str, &[u8])] = &[
     ("square-plus", include_bytes!("../../../assets/icons/square-plus.svg")),
     ("squares-subtract", include_bytes!("../../../assets/icons/squares-subtract.svg")),
     ("stamp", include_bytes!("../../../assets/icons/stamp.svg")),
+    ("shape-builder", include_bytes!("../../../assets/icons/shape-builder.svg")),
+    ("knife", include_bytes!("../../../assets/icons/knife.svg")),
     ("star", include_bytes!("../../../assets/icons/star.svg")),
     ("star-filled", include_bytes!("../../../assets/icons/star-filled.svg")),
     // PhotoCraft originals: the font menu's Show Similar Fonts and Show Variable Fonts filters.

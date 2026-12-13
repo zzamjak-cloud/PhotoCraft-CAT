@@ -524,6 +524,7 @@ fn textured_quad(painter: &egui::Painter, tex: egui::TextureId, q: [Pos2; 4], uv
 
 /// Overlays that persist between gestures: polygonal or magnetic lasso in progress, pending crop box.
 pub(super) fn draw_tool_state(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform, hover: Option<Pos2>) {
+    crate::cat_vector_tools::draw(app, painter, xf, hover);
     crate::magnetic_lasso_ui::draw(app, painter, xf, hover);
     if !app.ui.polygon.is_empty() {
         let mut pts: Vec<Pos2> = app.ui.polygon.iter().map(|p| xf.to_screen(p[0] as f32, p[1] as f32)).collect();
