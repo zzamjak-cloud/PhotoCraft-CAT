@@ -57,12 +57,13 @@ pub struct Drag {
     scale: [f64; 2],
 }
 
+/// 셰이프 도구는 포크의 변형 프레임(`transform_controls`)을 쓰므로 이 상자는 Path Selection 에서만 보인다(두 상자가 겹쳐 보였다).
 /// The tools that show the box, while View › Extras and View › Show › Target Path show paths
 /// (the overlay draws it only then, so a hidden handle must not take a press either).
 fn shows(app: &PhotocraftApp) -> bool {
     app.ui.transform.is_none()
         && app.ui.view.shows(app.ui.view.show.target_path)
-        && matches!(app.ui.tool, Tool::PathSelection | Tool::Rectangle | Tool::EllipseShape | Tool::Triangle | Tool::Polygon | Tool::Star | Tool::Line)
+        && app.ui.tool == Tool::PathSelection
 }
 
 /// The selected shape layers and the box round their paths. `None` unless at least one layer is

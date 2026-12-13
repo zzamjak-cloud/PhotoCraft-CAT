@@ -143,6 +143,46 @@ pub fn stroke_polygons(lines: &[Polyline], style: &StrokeStyle, tol: f64) -> Vec
     out
 }
 
+/// 안쪽/바깥쪽 정렬 스트로크의 윤곽: 두 배 폭의 가운데 스트로크(맞댐 캡)를 채움 영역으로 잘라 쓰는데,
+/// 캡까지 두 배 폭으로 그리면 잘린 뒤 반쪽만 남는다. 그래서 몸통은 맞댐 캡으로 두고, 각 대시 끝에
+/// 원래 폭의 캡을 경로 양쪽으로 반 폭 떨어진 곳에 붙인다. 호출자가 같은 영역으로 자르면 반대쪽 캡은
+/// 지워지고 보이는 쪽 캡은 가운데 정렬 때와 같은 온전한 모양이 된다. `style.width` 는 원래 폭이다.
+pub fn aligned_stroke_polygons(lines: &[Polyline], style: &StrokeStyle, tol: f64) -> Vec<Vec<P>> {
+    let body = StrokeStyle { width: style.width * 2.0, cap: LineCap::Butt, ..style.clone() };
+    let mut out = stroke_polygons(lines, &body, tol);
+    if style.cap == LineCap::Butt || style.dashes.is_empty() || out.is_empty() {
+        return out;
+    }
+    let hw = style.width * 0.5;
+    let mut steps_left = DASH_STEP_BUDGET;
+    let mut pieces: Vec<Polyline> = Vec::new();
+    for pl in lines {
+        if pl.pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
+            continue;
+        }
+        pieces.extend(dash_polyline_budgeted(pl, &style.dashes, style.dash_offset, &mut steps_left));
+    }
+    let cow: Vec<Cow<Polyline>> = pieces.iter().map(Cow::Borrowed).collect();
+    let arc_cap = round_arc_cap(&cow, style, tol);
+    for pl in &pieces {
+        if pl.closed {
+            continue;
+        }
+        let pts = &pl.pts;
+        // 끝점에서 겹친 점을 건너뛰고 방향을 잡는다.
+        let start = pts.first().copied().zip(pts.iter().skip(1).find(|q| pts.first().is_some_and(|p| len(sub(**q, *p)) > 1e-9)).copied());
+        let end = pts.last().copied().zip(pts.iter().rev().skip(1).find(|q| pts.last().is_some_and(|p| len(sub(**q, *p)) > 1e-9)).copied());
+        for (p, toward) in [start, end].into_iter().flatten() {
+            let d = norm(sub(p, toward));
+            let n = mul(perp(d), hw);
+            for c in [add(p, n), sub(p, n)] {
+                cap_piece(c, d, hw, style.cap, tol, arc_cap, &mut out);
+            }
+        }
+    }
+    out
+}
+
 /// Points per full circle allowed for round caps and joins so the outline of `pieces` stays
 /// within [`OUTLINE_POINT_BUDGET`]; `usize::MAX` when full resolution fits.
 fn round_arc_cap(pieces: &[Cow<Polyline>], style: &StrokeStyle, tol: f64) -> usize {

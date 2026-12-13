@@ -193,6 +193,26 @@ fn aligned_dashes_keep_width_units_and_open_paths_stay_centered() {
     assert_eq!(render(StrokeAlign::Center), render(StrokeAlign::Outside));
 }
 
+/// 안쪽/바깥쪽 정렬의 둥근 대시 캡은 가운데 정렬처럼 온전한 반원이다: 두 배 폭 캡을 잘라 반쪽만 남기지 않는다.
+#[test]
+fn aligned_round_dash_caps_are_whole() {
+    let clip = Rect::new(0, 0, 100, 100);
+    let square = shapes::rect(10.0, 10.0, 80.0, 80.0);
+    // 폭 4, 대시 16 on / 16 off: 위 변의 두 번째 대시는 x 42..58, 끝 캡은 반지름 2.
+    for (align, band_mid, near_path) in [(StrokeAlign::Outside, 8usize, 9usize), (StrokeAlign::Inside, 12, 10)] {
+        let sh = ShapeLayer {
+            path: square.clone(),
+            stroke: Some(ShapeStroke { width: 4.0, align, cap: LineCap::Round, dashes: vec![4.0, 4.0], ..Default::default() }),
+            ..Default::default()
+        };
+        let rgba = CompiledShape::new(&sh, DEFAULT_TOLERANCE, clip).render_rgba(clip);
+        let a = |x: usize, y: usize| rgba[y * 100 + x][3];
+        assert!(a(59, band_mid) > 0.6, "{align:?}: the cap reaches past the dash end");
+        assert!(a(60, band_mid) < 0.3, "{align:?}: but only by half the width");
+        assert!(a(61, near_path) < 0.05, "{align:?}: no half of a double-width cap along the path");
+    }
+}
+
 #[test]
 fn dashes_cover_expected_fraction() {
     let line = Path::new(vec![Subpath::polyline(&[(0.0, 50.0), (120.0, 50.0)])]);

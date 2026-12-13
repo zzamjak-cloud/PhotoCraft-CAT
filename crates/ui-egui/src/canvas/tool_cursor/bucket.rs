@@ -16,7 +16,8 @@ struct Cached {
 
 pub(super) fn show(painter: &Painter, at: Pos2) -> Result<CursorIcon, String> {
     let ctx = painter.ctx();
-    let native = native(ctx);
+    // 레티나 macOS 에서는 OS 비트맵이 1x 로 확대돼 깨지므로 화면 배율 텍스처로 그린다.
+    let native = native(ctx) && !super::blurry_os_cursor(ctx);
     let scale = if native { native_scale(ctx) } else { ctx.pixels_per_point() };
     let id = egui::Id::unique("photocraft-bucket-cursor");
     let mut cached = ctx.data(|d| d.get_temp::<Cached>(id)).filter(|cached| cached.scale == scale).unwrap_or_else(|| Cached {

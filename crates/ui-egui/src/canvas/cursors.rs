@@ -156,6 +156,14 @@ pub fn pen_cursor(ctx: &egui::Context, tool: Tool, p: Pos2) -> egui::CursorIcon 
     egui::CursorIcon::None
 }
 
+/// Path Selection 도구(그리고 펜의 ⌘)의 커서: 툴바 아이콘(검은 화살표)을 그 끝을 `p` 에 맞춰 그린다.
+/// 화면 배율로 SVG 를 그리므로 레티나에서도 깨지지 않는다.
+pub(crate) fn path_selection_cursor(ctx: &egui::Context, p: Pos2) -> egui::CursorIcon {
+    // 화살촉 끝은 24 단위 상자의 (4, 4).
+    crate::icons::cursor(ctx, crate::icons::tool_icon(Tool::PathSelection), p, vec2(4.0, 4.0) / 24.0, 22.0);
+    egui::CursorIcon::None
+}
+
 /// The Color Sampler's cursor over an existing sampler point: the arrow with the sampler target,
 /// or with Alt the arrow with scissors (#11744).
 pub(crate) fn sampler_hover_cursor(ctx: &egui::Context, p: Pos2, alt: bool) -> egui::CursorIcon {

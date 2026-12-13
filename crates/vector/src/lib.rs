@@ -71,6 +71,17 @@ pub fn stroke_rasterizer(path: &Path, style: &StrokeStyle, tol: f64) -> Rasteriz
     r
 }
 
+/// 안쪽/바깥쪽 정렬 스트로크(`style.width` 는 원래 폭)의 윤곽: 채움 영역으로 잘라 쓴다. 대시 캡이
+/// 반쪽으로 잘리지 않게 [`stroke::aligned_stroke_polygons`] 를 쓴다.
+pub fn aligned_stroke_rasterizer(path: &Path, style: &StrokeStyle, tol: f64) -> Rasterizer {
+    let w2 = style.width * 2.0;
+    let lines = flatten_path(path, (tol * 4.0).min(w2.max(0.01) * 0.1).max(1e-3));
+    let polys = stroke::aligned_stroke_polygons(&lines, style, tol);
+    let mut r = Rasterizer::new(false);
+    r.add_component(&polys, PathOp::Combine, FillRule::NonZero);
+    r
+}
+
 /// Stroke geometry for a shape stroke (dash lengths are multiples of the width in the model).
 pub fn stroke_style(s: &ShapeStroke) -> StrokeStyle {
     let w = f64::from(s.width.max(0.0));
@@ -601,13 +612,14 @@ impl CompiledShape {
         let all_closed = shape.path.subpaths.iter().all(|s| s.closed);
         let mut align = None;
         let stroke = shape.stroke.as_ref().filter(|s| s.width > 0.0 && s.opacity > 0.0).map(|s| {
-            let mut st = stroke_style(s);
-            if all_closed && s.align != StrokeAlign::Center {
+            let st = stroke_style(s);
+            let r = if all_closed && s.align != StrokeAlign::Center {
                 // Inside/outside strokes: a centred stroke twice as wide, clipped by the fill area.
-                st.width *= 2.0;
                 align = Some((area.clone(), s.align == StrokeAlign::Inside));
-            }
-            let r = stroke_rasterizer(&shape.path, &st, tol);
+                aligned_stroke_rasterizer(&shape.path, &st, tol)
+            } else {
+                stroke_rasterizer(&shape.path, &st, tol)
+            };
             let sb = r.pixel_bounds();
             bounds = match (bounds, sb) {
                 (Some(a), Some(b)) => Some(a.union(&b)),

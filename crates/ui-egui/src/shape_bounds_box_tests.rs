@@ -64,7 +64,12 @@ fn drag(app: &mut PhotocraftApp, from: [f64; 2], to: [f64; 2]) {
 
 #[test]
 fn the_measured_drag_gives_the_reference_bounds_with_every_tool() {
-    for tool in [Tool::Rectangle, Tool::PathSelection, Tool::EllipseShape, Tool::Triangle, Tool::Polygon, Tool::Line] {
+    // 셰이프 도구는 포크의 변형 프레임(`transform_controls`)을 쓰므로 이 상자를 보이지 않는다.
+    for tool in [Tool::Rectangle, Tool::EllipseShape, Tool::Triangle, Tool::Polygon, Tool::Star, Tool::Line] {
+        let (app, ..) = app_with_two_shapes(tool);
+        assert_eq!(cursor(&app, [723.0, 451.0]), None, "{tool:?}: no shape box over the fork's frame");
+    }
+    for tool in [Tool::PathSelection] {
         let (mut app, a, b) = app_with_two_shapes(tool);
         let steps = app.session.active().unwrap().history.past_len();
         drag(&mut app, [723.0, 451.0], [623.0, 391.0]);
@@ -143,7 +148,7 @@ fn the_handles_show_their_scale_cursors() {
 fn a_corner_radius_widget_wins_over_the_box() {
     // The widget of the second rectangle's bottom-right corner sits inside the corner, not on the
     // box's handle: a press on it rounds the corners, no scale starts.
-    let (mut app, ..) = app_with_two_shapes(Tool::Rectangle);
+    let (mut app, ..) = app_with_two_shapes(Tool::PathSelection);
     let widget = [713.0, 441.0];
     tool_event(&mut app, ToolEvent::Down { x: widget[0], y: widget[1], pressure: 1.0 }, NONE);
     assert!(app.ui.corner_radius.is_some() && app.ui.shape_box.is_none());
@@ -238,7 +243,7 @@ fn escape_or_a_tool_change_cancels_a_handle_drag() {
     near(bounds(&app, a), [100.0, 98.0, 354.0, 268.0]);
 
     // Another tool, picked mid-drag.
-    let (mut app, a, b) = app_with_two_shapes(Tool::Rectangle);
+    let (mut app, a, b) = app_with_two_shapes(Tool::PathSelection);
     let steps = app.session.active().unwrap().history.past_len();
     press_and_drag(&mut app);
     app.ui.tool = Tool::Brush;
@@ -247,7 +252,7 @@ fn escape_or_a_tool_change_cancels_a_handle_drag() {
     release_changes_nothing(&mut app, a, b, steps, "tool change");
 
     // Even without a frame between the change and the release.
-    let (mut app, a, b) = app_with_two_shapes(Tool::Rectangle);
+    let (mut app, a, b) = app_with_two_shapes(Tool::PathSelection);
     let steps = app.session.active().unwrap().history.past_len();
     press_and_drag(&mut app);
     app.ui.tool = Tool::Move;
@@ -286,7 +291,7 @@ fn a_document_switch_or_an_undo_cancels_a_handle_drag() {
 /// shape's step "Transform Path" and left the scale as "Free Transform".
 #[test]
 fn with_background_jobs_the_scale_step_is_named_and_the_one_before_is_kept() {
-    let (mut app, a, b) = app_with_two_shapes(Tool::Rectangle);
+    let (mut app, a, b) = app_with_two_shapes(Tool::PathSelection);
     app.background_jobs = true;
     let before: Vec<String> = app.session.active().unwrap().history.entries().to_vec();
     drag(&mut app, [723.0, 451.0], [623.0, 391.0]);
@@ -311,13 +316,13 @@ fn with_background_jobs_the_scale_step_is_named_and_the_one_before_is_kept() {
 /// box too; the release scales nothing and is still the box's (it doesn't reach the new tool).
 #[test]
 fn a_tool_switch_during_a_drag_ends_it_and_takes_its_release() {
-    let (mut app, a, b) = app_with_two_shapes(Tool::Rectangle);
+    let (mut app, a, b) = app_with_two_shapes(Tool::PathSelection);
     let steps = app.session.active().unwrap().history.past_len();
     let (ba, bb) = (bounds(&app, a), bounds(&app, b));
     tool_event(&mut app, ToolEvent::Down { x: 723.0, y: 451.0, pressure: 1.0 }, NONE);
     tool_event(&mut app, ToolEvent::Move { x: 623.0, y: 391.0, pressure: 1.0 }, NONE);
     assert!(app.ui.shape_box.is_some());
-    app.ui.tool = Tool::PathSelection;
+    app.ui.tool = Tool::Rectangle;
     assert!(crate::shape_bounds_box::pointer(&mut app, ToolEvent::Up { x: 623.0, y: 391.0 }, NONE), "the release is the box's");
     assert!(app.ui.shape_box.is_none());
     assert_eq!(app.session.active().unwrap().history.past_len(), steps);
@@ -329,7 +334,7 @@ fn a_tool_switch_during_a_drag_ends_it_and_takes_its_release() {
 #[test]
 fn a_side_is_grabbed_anywhere_along_its_line() {
     use egui::CursorIcon::{ResizeHorizontal, ResizeNwSe, ResizeVertical};
-    let (app, ..) = app_with_two_shapes(Tool::Rectangle);
+    let (app, ..) = app_with_two_shapes(Tool::PathSelection);
     let at = |p: [f64; 2]| cursor(&app, p);
     // On the left line, far from its middle (274.5) and the corners.
     assert_eq!(at([100.0, 150.0]), Some(ResizeHorizontal));
@@ -349,7 +354,7 @@ fn a_side_is_grabbed_anywhere_along_its_line() {
     assert_eq!(at([103.0, 101.0]), Some(ResizeNwSe));
 
     // A drag from there scales that side about the opposite one.
-    let (mut app, a, b) = app_with_two_shapes(Tool::Rectangle);
+    let (mut app, a, b) = app_with_two_shapes(Tool::PathSelection);
     let steps = app.session.active().unwrap().history.past_len();
     drag(&mut app, [100.0, 150.0], [150.0, 160.0]);
     assert!(app.ui.shape_box.is_none() && app.ui.corner_radius.is_none());

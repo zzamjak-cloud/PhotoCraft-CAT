@@ -171,6 +171,7 @@ pub fn group_traced_paths(result: &TraceResult, [ox, oy]: [f64; 2]) -> Vec<(Shap
                         cap: if square { "square" } else { "round" }.into(),
                         join: "round".into(),
                         color,
+                        ..Default::default()
                     }),
                     ..Default::default()
                 },

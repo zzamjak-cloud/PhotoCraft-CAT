@@ -349,6 +349,13 @@ pub(crate) fn acts_direct(app: &PhotocraftApp, mods: Modifiers) -> bool {
     direct(app, mods)
 }
 
+/// 펜의 ⌥ 가 지금 `p` 의 앵커를 Convert Point 로 바꾸는가: 누를 때(`press`)와 같은 판정이라 커서가 동작과 어긋나지 않는다.
+pub(crate) fn pen_alt_converts_anchor_at(app: &PhotocraftApp, mods: Modifiers, p: [f64; 2]) -> bool {
+    app.ui.tool == Tool::Pen
+        && converting(Tool::Pen, mods, app.ui.pen.is_none())
+        && matches!(hit_target(app, p, true), Some((_, _, Hit::Anchor(_))))
+}
+
 /// Is Convert Point what the pointer does now: its own tool, or the Pen with ⌥ held while no path
 /// is being drawn. ⌘/Ctrl wins over both (Direct Selection).
 fn converting(tool: Tool, mods: Modifiers, pen_idle: bool) -> bool {

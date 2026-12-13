@@ -136,6 +136,10 @@ pub struct StrokeSettings {
     /// "miter" | "round" | "bevel"
     pub join: String,
     pub color: [u8; 3],
+    /// 대시 패턴 (on, off, … 폭의 배수, 엔진 모델과 같다). 비면 실선
+    pub dashes: Vec<f64>,
+    /// 대시 시작 오프셋 (폭의 배수)
+    pub dash_offset: f64,
 }
 
 /// RGB → "#rrggbb"
@@ -160,7 +164,12 @@ fn stroke_json(s: &StrokeSettings) -> Value {
         "outside" | "outer" => "outside",
         _ => "center",
     };
-    json!({"width": s.width, "color": rgb_hex(s.color), "opacity": 100, "align": align, "cap": s.cap, "join": s.join})
+    let mut v = json!({"width": s.width, "color": rgb_hex(s.color), "opacity": 100, "align": align, "cap": s.cap, "join": s.join});
+    if !s.dashes.is_empty() {
+        v["dashes"] = json!(s.dashes);
+        v["dashOffset"] = json!(s.dash_offset);
+    }
+    v
 }
 
 /// 패스로 셰이프 레이어 생성 → 레이어 ID (CAT createShapeFromPathContents). 새 레이어는 활성 레이어 위에 생긴다.
@@ -218,6 +227,8 @@ pub fn get_stroke_settings(app: &PhotocraftApp, layer: LayerId) -> CatResult<Opt
                 cap: "butt".into(),
                 join: "miter".into(),
                 color: [255, 255, 255],
+                dashes: Vec::new(),
+                dash_offset: 0.0,
             }));
         };
         Ok(Some(StrokeSettings {
@@ -242,8 +253,20 @@ pub fn get_stroke_settings(app: &PhotocraftApp, layer: LayerId) -> CatResult<Opt
             }
             .into(),
             color: solid_rgb(&s.paint).unwrap_or([255, 255, 255]),
+            dashes: s.dashes.iter().map(|d| f64::from(*d)).collect(),
+            dash_offset: f64::from(s.dash_offset),
         }))
     })
+}
+
+/// 셰이프에 채우기가 있는가 (셰이프가 아니면 false)
+pub fn shape_has_fill(app: &PhotocraftApp, layer: LayerId) -> CatResult<bool> {
+    with_layer(app, layer, |l| Ok(matches!(&l.content, LayerContent::Shape(sh) if sh.fill.is_some())))
+}
+
+/// 셰이프 스트로크 끄기 (채우기는 그대로)
+pub fn remove_stroke(app: &mut PhotocraftApp, layer: LayerId) -> CatResult<()> {
+    exec(app, "shape.edit", json!({"layer": layer.0, "stroke": Value::Null})).map(|_| ())
 }
 
 /// 선택 영역 → Work Path (CAT makeWorkPath, tolerance 0.5~10 px)
@@ -331,6 +354,8 @@ fn collect_svg_shapes(layers: &[photocraft_doc::Layer], out: &mut Vec<SvgShape>)
             }
             .into(),
             color: fill_rgb(&s.paint),
+            dashes: s.dashes.iter().map(|d| f64::from(*d)).collect(),
+            dash_offset: f64::from(s.dash_offset),
         });
         let fill = sh.fill.as_ref().map(fill_rgb);
         // 채우기도 스트로크도 없는 path(배경 rect 등)는 버린다

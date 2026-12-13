@@ -171,3 +171,16 @@ fn alt_on_a_segment_of_the_path_being_drawn_keeps_what_it_did() {
     assert_eq!(knots[..2], draft[..], "no anchor went into the segment pressed");
     assert_eq!((work(&app), steps(&app)), (before, n), "the active path is untouched");
 }
+
+/// 펜의 ⌥ 커서: 앵커 위에서만 Convert Point, 앵커 밖이나 ⌘ 가 함께면 아니다(누를 때 판정과 같다).
+#[test]
+fn alt_over_an_anchor_is_the_convert_point_cursor() {
+    let app = app();
+    let alt = Modifiers { alt: true, ..Modifiers::NONE };
+    assert!(crate::direct_select::pen_alt_converts_anchor_at(&app, alt, [300.0, 300.0]));
+    assert!(!crate::direct_select::pen_alt_converts_anchor_at(&app, alt, [200.0, 200.0]), "off the path");
+    assert!(!crate::direct_select::pen_alt_converts_anchor_at(&app, Modifiers::NONE, [300.0, 300.0]), "without ⌥");
+    let both = Modifiers { alt: true, command: true, ..Modifiers::NONE };
+    assert!(!crate::direct_select::pen_alt_converts_anchor_at(&app, both, [300.0, 300.0]), "⌘ wins: Direct Selection");
+    assert!(crate::direct_select::acts_direct(&app, Modifiers { command: true, ..Modifiers::NONE }));
+}

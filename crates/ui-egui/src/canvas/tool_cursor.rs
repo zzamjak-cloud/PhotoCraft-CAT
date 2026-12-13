@@ -320,7 +320,7 @@ fn scaled_wayland(ctx: &egui::Context) -> bool {
 /// sizing is from @jerrykimo's #968.)
 /// macOS 의 OS 커서 이미지는 1x 로만 올라가므로(winit `cursor_from_image` 가 NSImage 크기를 픽셀
 /// 수로 잡는다) 화면 배율이 1보다 크면 흐리거나 계단져 보인다.
-fn blurry_os_cursor(ctx: &egui::Context) -> bool {
+pub(super) fn blurry_os_cursor(ctx: &egui::Context) -> bool {
     cfg!(target_os = "macos") && ctx.pixels_per_point() > native_scale(ctx) + 0.01
 }
 
@@ -416,7 +416,8 @@ pub fn rasterize_pen(variant: PenVariant, scale: f32) -> Option<CustomCursorImag
 /// frames (#9122); returns `None` when unsupported or unrasterizable so the caller can paint the fallback.
 pub fn pen(ctx: &egui::Context, tool: Tool) -> Option<CursorIcon> {
     let variant = PenVariant::from_tool(tool)?;
-    if !native(ctx) {
+    // 레티나 macOS 는 1x 비트맵이 확대돼 깨지므로 None 을 돌려 SVG 를 화면 배율로 직접 그리게 한다.
+    if !native(ctx) || blurry_os_cursor(ctx) {
         return None;
     }
     let scale = native_scale(ctx);
