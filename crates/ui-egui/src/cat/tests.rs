@@ -413,6 +413,40 @@ fn the_cat_vector_section_and_trace_window() {
     assert!(h.state().ui.status.contains("1개"), "{}", h.state().ui.status);
 }
 
+#[test]
+fn the_cat_vector_groups_render_open() {
+    use egui_kittest::kittest::Queryable;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    for (k, v) in h.state_mut().cat.settings.sections.iter_mut() {
+        *v = k == "VECTOR";
+    }
+    h.state_mut().cat.settings.sections.insert("VECTOR".into(), true);
+    // 모든 하위 그룹을 펼친다
+    for salt in ["pathfinder", "path", "adjust", "shape", "effects", "trace"] {
+        let id = crate::cat::ui::vector::vector_group_id(salt);
+        let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(&h.ctx, id, true);
+        st.set_open(true);
+        st.store(&h.ctx);
+    }
+    // 모든 그룹이 한 화면에 보이도록 창과 CAT 그룹 높이를 키운다
+    h.state_mut().ui.dock.heights.insert(crate::dock::Group::Cat, 1900.0);
+    h.set_size(egui::vec2(1400.0, 2000.0));
+    h.run_steps(8);
+    snapshot(&mut h, "cat-vector-all.png");
+    // 도크가 가장 좁을 때도 넘치지 않는지 본다
+    crate::panels::request_dock_width(&h.ctx, 260.0);
+    h.run_steps(8);
+    snapshot(&mut h, "cat-vector-260.png");
+    for label in ["Join", "Extend", "Corners", "Zig Zag", "Roughen", "Width Profile", "Transform Each", "Clean Up", "Close Path", "Recognize Shape"] {
+        assert!(h.query_by_label(label).is_some(), "{label} 버튼이 보여야 한다");
+    }
+    // 실행 버튼은 선택이 없으면 실패 알림 모달을 띄운다
+    h.get_by_label("Join").click();
+    h.run_steps(4);
+    assert!(h.state().cat.modals.front().is_some());
+}
+
 /// `CAT_SNAPSHOT_DIR` 가 있으면 하네스 화면을 PNG 로 저장 (시각 확인용)
 fn snapshot(h: &mut egui_kittest::Harness<'static, PhotocraftApp>, name: &str) {
     if let Ok(out) = std::env::var("CAT_SNAPSHOT_DIR") {

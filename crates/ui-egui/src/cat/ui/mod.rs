@@ -10,6 +10,7 @@ pub mod import;
 pub mod nine_slice;
 pub mod rename;
 pub mod vector;
+mod vector_icons;
 
 use egui::{Id, RichText, vec2};
 
