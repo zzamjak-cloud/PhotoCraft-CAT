@@ -24,6 +24,7 @@ pub mod patch_maker;
 pub mod path_tools;
 pub mod renamer_layers;
 pub mod size_presets;
+pub mod shape_tools;
 pub mod sorting_layer;
 pub mod split_to_layers;
 pub mod svg_to_shape_layer;
