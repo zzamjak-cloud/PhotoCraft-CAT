@@ -148,6 +148,22 @@ pub fn stroke_area(path: &shape::ShapePath, stroke: &StrokeSettings) -> PathData
     boolean(&wide, FillRule::NonZero, &region, FillRule::NonZero, op)
 }
 
+/// 스트로크 면 `out` 을 `color` 채우기 셰이프로 원본 바로 위에 만든다.
+/// 원본에 채우기가 있으면 스트로크만 끄고("<name> Stroke"), 없으면 원본을 지워 이름을 물려받는다.
+pub fn replace_stroke_with_fill(app: &mut PhotocraftApp, id: LayerId, name: &str, out: &PathData, color: [u8; 3]) -> CatResult<LayerId> {
+    // 새 셰이프는 활성 레이어 위에 생긴다
+    select_layer(app, id, false)?;
+    let keep_fill = shape::shape_has_fill(app, id)?;
+    let new_name = if keep_fill { format!("{name} Stroke") } else { name.to_string() };
+    let new_id = shape::create_shape_from_path_data(app, out, &ShapeOptions { name: Some(new_name), fill: Some(color), ..Default::default() })?;
+    if keep_fill {
+        shape::remove_stroke(app, id)?;
+    } else {
+        delete_layer(app, id)?;
+    }
+    Ok(new_id)
+}
+
 /// Outline Stroke (Illustrator Object › Path › Outline Stroke): 선택한 셰이프 레이어마다 스트로크를
 /// 같은 색의 채우기 셰이프로 바꿔 바로 위에 둔다. 채우기가 있으면 원본은 채우기만 남기고(스트로크 끔),
 /// 없으면 원본을 지운다. 스트로크 없는 레이어는 건너뛴다. 만든 레이어들을 선택하고 마지막 것의 ID 를 돌려준다.
@@ -166,16 +182,7 @@ pub fn run_outline(app: &mut PhotocraftApp) -> CatResult<LayerId> {
             if out.is_empty() {
                 continue;
             }
-            // 새 셰이프는 활성 레이어 위에 생긴다
-            select_layer(app, *id, false)?;
-            let keep_fill = shape::shape_has_fill(app, *id)?;
-            let new_name = if keep_fill { format!("{name} Stroke") } else { name.clone() };
-            let new_id = shape::create_shape_from_path_data(app, &out, &ShapeOptions { name: Some(new_name), fill: Some(stroke.color), ..Default::default() })?;
-            if keep_fill {
-                shape::remove_stroke(app, *id)?;
-            } else {
-                delete_layer(app, *id)?;
-            }
+            let new_id = replace_stroke_with_fill(app, *id, name, &out, stroke.color)?;
             made.push(new_id);
         }
         let last = *made.last().ok_or("Stroke가 활성화된 셰이프 레이어가 없습니다.")?;

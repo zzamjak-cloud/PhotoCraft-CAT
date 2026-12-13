@@ -45,7 +45,7 @@ pub enum AverageAxis {
 }
 
 /// 선택한 셰이프 레이어 (아래→위). 하나도 없으면 오류.
-fn selected_shapes(app: &PhotocraftApp) -> CatResult<Vec<LayerInfo>> {
+pub(super) fn selected_shapes(app: &PhotocraftApp) -> CatResult<Vec<LayerInfo>> {
     let mut v: Vec<LayerInfo> = selected_layers(app)?.into_iter().filter(|l| l.kind == LayerKind::Shape).collect();
     // selected_layers 는 패널 순서(위→아래)
     v.reverse();
@@ -56,7 +56,7 @@ fn selected_shapes(app: &PhotocraftApp) -> CatResult<Vec<LayerInfo>> {
 }
 
 /// 선택한 셰이프마다 `f` 로 새 패스를 계산하고(None 이면 그대로), 바뀐 레이어만 한 단계로 적용 → 바뀐 레이어 수
-fn edit_layers(app: &mut PhotocraftApp, mut f: impl FnMut(&ShapePath) -> Option<ShapePath>) -> CatResult<usize> {
+pub(super) fn edit_layers(app: &mut PhotocraftApp, mut f: impl FnMut(&ShapePath) -> Option<ShapePath>) -> CatResult<usize> {
     let layers = selected_shapes(app)?;
     let mut changes: Vec<(LayerId, ShapePath)> = Vec::new();
     for l in &layers {
@@ -76,7 +76,7 @@ fn edit_layers(app: &mut PhotocraftApp, mut f: impl FnMut(&ShapePath) -> Option<
 }
 
 /// 서브패스마다 `f` 를 적용 (None 이면 원본 유지). 하나라도 바뀌었을 때만 Some
-fn map_each(path: &ShapePath, mut f: impl FnMut(&SubPath) -> Option<SubPath>) -> Option<ShapePath> {
+pub(super) fn map_each(path: &ShapePath, mut f: impl FnMut(&SubPath) -> Option<SubPath>) -> Option<ShapePath> {
     let mut changed = false;
     let subpaths = path
         .subpaths

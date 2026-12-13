@@ -8,6 +8,7 @@ use vectorcraft_pathops::PathfinderOp;
 use super::{BUTTON, section};
 use crate::PhotocraftApp;
 use crate::cat::features::image_trace::{self, Method, Mode, Palette, TraceParams, TraceSettings};
+use crate::cat::features::path_effects::{self, WIDTH_PROFILES};
 use crate::cat::features::path_tools::{self, AverageAxis};
 use crate::cat::features::shape_tools::{self, AlignEdge, Axis, Origin, TransformEach};
 use crate::cat::features::vector_ops::{self, OFFSET_JOINS, PATHFINDER_OPS};
@@ -72,6 +73,21 @@ pub struct VectorState {
     pub transform_each: TransformEach,
     /// Distribute 간격 (px)
     pub distribute_gap: f64,
+    /// Zig Zag 크기 (px) · 세그먼트당 굴곡 수 · 부드럽게
+    pub zig_size: f64,
+    pub zig_ridges: u32,
+    pub zig_smooth: bool,
+    /// Roughen 크기 (px) · 100px 당 디테일 · 부드럽게 · 시드
+    pub rough_size: f64,
+    pub rough_detail: f64,
+    pub rough_smooth: bool,
+    pub rough_seed: u64,
+    /// Pucker & Bloat % (-200..200)
+    pub pucker_pct: f64,
+    /// Twist 각도 (도)
+    pub twist_deg: f64,
+    /// `WIDTH_PROFILES` 인덱스
+    pub width_profile: usize,
     pub trace: TraceWindow,
 }
 
@@ -84,6 +100,16 @@ impl Default for VectorState {
             blend_steps: 5,
             transform_each: TransformEach::default(),
             distribute_gap: 10.0,
+            zig_size: 5.0,
+            zig_ridges: 4,
+            zig_smooth: false,
+            rough_size: 3.0,
+            rough_detail: 20.0,
+            rough_smooth: false,
+            rough_seed: 1,
+            pucker_pct: 30.0,
+            twist_deg: 90.0,
+            width_profile: 1,
             trace: TraceWindow::default() }
     }
 }
@@ -110,6 +136,7 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         });
         egui::CollapsingHeader::new("Path").id_salt("cat-vector-path").default_open(false).show(ui, |ui| path_group(app, ui));
         egui::CollapsingHeader::new("Shape").id_salt("cat-vector-shape").default_open(false).show(ui, |ui| shape_group(app, ui));
+        egui::CollapsingHeader::new("Effects").id_salt("cat-vector-effects").default_open(false).show(ui, |ui| effects_group(app, ui));
         let mut action: Option<Action> = None;
         egui::CollapsingHeader::new("Adjust").id_salt("cat-vector-adjust").default_open(false).show(ui, |ui| {
             let v = &mut app.cat.vector;
@@ -237,6 +264,94 @@ fn path_group(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 }
 
 /// Shape 그룹: Divide Below · Corners · Blend · Transform Each · Align to Key · Distribute
+fn effects_group(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let mut zig: Option<(f64, u32, bool)> = None;
+    ui.horizontal_wrapped(|ui| {
+        let v = &mut app.cat.vector;
+        ui.label("Zig Zag");
+        ui.add(egui::DragValue::new(&mut v.zig_size).speed(0.2).range(0.1..=500.0).suffix(" px")).on_hover_text("굴곡 크기 (경로에서 한쪽으로 밀리는 거리)");
+        ui.add(egui::DragValue::new(&mut v.zig_ridges).speed(0.1).range(1..=path_effects::MAX_RIDGES).suffix(" ridges")).on_hover_text("세그먼트당 굴곡 수");
+        ui.checkbox(&mut v.zig_smooth, "Smooth").on_hover_text("켜면 물결(곡선), 끄면 뾰족한 지그재그");
+        if text_action(ui, "Apply", "Zig Zag").on_hover_text("선택한 셰이프의 패스에 지그재그를 적용한다").clicked() {
+            zig = Some((v.zig_size, v.zig_ridges, v.zig_smooth));
+        }
+    });
+    if let Some((size, ridges, smooth)) = zig {
+        if let Some(n) = run_safe(app, "Zig Zag", |app| path_effects::run_zig_zag(app, size, ridges, smooth)) {
+            notify(app, format!("Zig Zag: 레이어 {n}개"));
+        }
+    }
+    let mut rough: Option<(f64, f64, bool, u64)> = None;
+    ui.horizontal_wrapped(|ui| {
+        let v = &mut app.cat.vector;
+        ui.label("Roughen");
+        ui.add(egui::DragValue::new(&mut v.rough_size).speed(0.2).range(0.1..=500.0).suffix(" px")).on_hover_text("점을 흔드는 최대 거리");
+        ui.add(egui::DragValue::new(&mut v.rough_detail).speed(0.2).range(0.5..=200.0).suffix(" /100px")).on_hover_text("디테일: 100px 길이당 점 개수");
+        ui.checkbox(&mut v.rough_smooth, "Smooth").on_hover_text("켜면 곡선, 끄면 모서리");
+        ui.add(egui::DragValue::new(&mut v.rough_seed).speed(1.0).prefix("seed ")).on_hover_text("같은 시드면 같은 결과");
+        if text_action(ui, "Apply", "Roughen").on_hover_text("선택한 셰이프의 패스를 거칠게 흔든다 (시드로 결정적)").clicked() {
+            rough = Some((v.rough_size, v.rough_detail, v.rough_smooth, v.rough_seed));
+        }
+    });
+    if let Some((size, detail, smooth, seed)) = rough {
+        if let Some(n) = run_safe(app, "Roughen", |app| path_effects::run_roughen(app, size, detail, smooth, seed)) {
+            notify(app, format!("Roughen: 레이어 {n}개"));
+        }
+    }
+    let mut pucker: Option<f64> = None;
+    ui.horizontal(|ui| {
+        let v = &mut app.cat.vector;
+        ui.label("Pucker & Bloat");
+        ui.add(egui::Slider::new(&mut v.pucker_pct, -200.0..=200.0).max_decimals(0).suffix(" %")).on_hover_text("음수 = Pucker(안으로 오목), 양수 = Bloat(밖으로 볼록)");
+        if text_action(ui, "Apply", "Pucker & Bloat").on_hover_text("정점은 두고 핸들을 중심에서 멀리(Bloat)/가까이(Pucker) 옮긴다").clicked() {
+            pucker = Some(v.pucker_pct);
+        }
+    });
+    if let Some(pct) = pucker {
+        if let Some(n) = run_safe(app, "Pucker & Bloat", |app| path_effects::run_pucker_bloat(app, pct)) {
+            notify(app, format!("Pucker & Bloat: 레이어 {n}개"));
+        }
+    }
+    let mut twist: Option<f64> = None;
+    ui.horizontal(|ui| {
+        let v = &mut app.cat.vector;
+        ui.label("Twist");
+        ui.add(egui::DragValue::new(&mut v.twist_deg).speed(0.5).range(-3600.0..=3600.0).suffix(" °")).on_hover_text("중심에서 가장 먼 점이 도는 각도 (가까울수록 덜 돈다)");
+        if text_action(ui, "Apply", "Twist").on_hover_text("선택한 셰이프를 중심 둘레로 비틀어 소용돌이 모양으로 만든다").clicked() {
+            twist = Some(v.twist_deg);
+        }
+    });
+    if let Some(deg) = twist {
+        if let Some(n) = run_safe(app, "Twist", |app| path_effects::run_twist(app, deg)) {
+            notify(app, format!("Twist: 레이어 {n}개"));
+        }
+    }
+    if text_action(ui, "Recognize Shape", "Recognize Shape").on_hover_text("손으로 그린 패스를 사각형·타원·정다각형·선으로 바꾼다 (채우기·스트로크 유지)").clicked() {
+        if let Some(n) = run_safe(app, "Recognize Shape", path_effects::run_recognize) {
+            notify(app, format!("Recognize Shape: 레이어 {n}개"));
+        }
+    }
+    let mut profile: Option<path_effects::WidthProfile> = None;
+    ui.horizontal(|ui| {
+        let v = &mut app.cat.vector;
+        ui.label("Width Profile");
+        let name = WIDTH_PROFILES.get(v.width_profile).map_or("Uniform", |(_, n)| *n);
+        craft_ui::ComboBox::from_id_salt("cat-width-profile").selected_text(name).width(90.0).show_ui(ui, |ui| {
+            for (i, (_, n)) in WIDTH_PROFILES.iter().enumerate() {
+                ui.selectable_value(&mut v.width_profile, i, *n);
+            }
+        });
+        if text_action(ui, "Apply", "Width Profile").on_hover_text("스트로크를 폭 프로필이 적용된 채우기 셰이프로 바꾼다 (Outline Stroke 와 같은 규칙)").clicked() {
+            profile = WIDTH_PROFILES.get(v.width_profile).map(|(p, _)| *p);
+        }
+    });
+    if let Some(p) = profile {
+        if let Some(ids) = run_safe(app, "Width Profile", |app| path_effects::run_width_profile(app, p)) {
+            notify(app, format!("Width Profile: 셰이프 {}개", ids.len()));
+        }
+    }
+}
+
 fn shape_group(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if text_action(ui, "Divide Below", "Divide Below")
         .on_hover_text("맨 위 선택 셰이프를 칼로 삼아 아래 선택 셰이프들을 안/밖 조각으로 나눈다 (칼은 삭제)")
