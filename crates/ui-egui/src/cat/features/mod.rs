@@ -21,6 +21,7 @@ pub mod nine_slice_panel;
 pub mod nine_slice_resize;
 pub mod outline_stroke;
 pub mod patch_maker;
+pub mod path_tools;
 pub mod renamer_layers;
 pub mod size_presets;
 pub mod sorting_layer;

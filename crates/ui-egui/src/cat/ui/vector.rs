@@ -1,4 +1,4 @@
-//! VECTOR 섹션 (CAT 에 없던 신설 섹션): Pathfinder · Simplify · Smooth · Offset path · Image Trace 창.
+//! VECTOR 섹션 (CAT 에 없던 신설 섹션): Pathfinder · Path · Simplify · Smooth · Offset path · Image Trace 창.
 //! 엔진은 벤더링한 VectorCraft(`vectorcraft_pathops`, `vectorcraft_trace`). 아이콘은 egui painter 로 그린다.
 
 use egui::{Color32, Rect, Sense, Stroke, pos2, vec2};
@@ -7,6 +7,7 @@ use vectorcraft_pathops::PathfinderOp;
 use super::{BUTTON, section};
 use crate::PhotocraftApp;
 use crate::cat::features::image_trace::{self, Method, Mode, Palette, TraceParams, TraceSettings};
+use crate::cat::features::path_tools::{self, AverageAxis};
 use crate::cat::features::vector_ops::{self, OFFSET_JOINS, PATHFINDER_OPS};
 use crate::cat::lib::core::{notify, run_safe};
 
@@ -53,12 +54,16 @@ pub struct VectorState {
     pub offset: f64,
     /// `OFFSET_JOINS` 인덱스
     pub offset_join: usize,
+    /// Join 끝점 거리 (px)
+    pub join_gap: f64,
+    /// Extend 길이 (px, 음수면 줄임)
+    pub extend: f64,
     pub trace: TraceWindow,
 }
 
 impl Default for VectorState {
     fn default() -> Self {
-        Self { simplify_level: 50.0, smooth_level: 50.0, offset: 4.0, offset_join: 0, trace: TraceWindow::default() }
+        Self { simplify_level: 50.0, smooth_level: 50.0, offset: 4.0, offset_join: 0, join_gap: 1.0, extend: 10.0, trace: TraceWindow::default() }
     }
 }
 
@@ -71,51 +76,57 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     // 트레이스 창은 섹션이 접혀 있어도 그린다
     trace_window(app, ui.ctx());
     section(app, ui, "VECTOR", |app, ui| {
-        ui.horizontal_wrapped(|ui| {
-            for (op, label, tooltip) in PATHFINDER_OPS {
-                if pathfinder_button(ui, *op, label, tooltip).clicked() {
-                    run_safe(app, label, |app| vector_ops::run_pathfinder(app, *op));
-                }
-            }
-        });
-        ui.separator();
         // 좁은 도크에서도 Apply 버튼이 보이도록 슬라이더를 줄인다
         ui.spacing_mut().slider_width = 90.0;
-        let v = &mut app.cat.vector;
-        let mut action: Option<Action> = None;
-        egui::Grid::new("cat-vector-grid").num_columns(3).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
-            ui.label("Simplify");
-            ui.add(egui::Slider::new(&mut v.simplify_level, 0.0..=100.0).max_decimals(0))
-                .on_hover_text("0 = 기준점 최소, 100 = 원본에 가깝게 (50 = 1px 허용 오차)");
-            if text_action(ui, "Apply", "Simplify").clicked() {
-                action = Some(Action::Simplify(v.simplify_level));
-            }
-            ui.end_row();
-            ui.label("Smooth");
-            ui.add(egui::Slider::new(&mut v.smooth_level, 0.0..=100.0).max_decimals(0)).on_hover_text("0 = 거의 그대로, 100 = 가장 부드럽게");
-            if text_action(ui, "Apply", "Smooth").clicked() {
-                action = Some(Action::Smooth(v.smooth_level));
-            }
-            ui.end_row();
-            ui.label("Offset");
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut v.offset).speed(0.5).range(-500.0..=500.0).suffix(" px")).on_hover_text("오프셋 거리 (음수면 안쪽)");
-                let join = OFFSET_JOINS.get(v.offset_join).map_or("Miter", |(n, _)| *n);
-                craft_ui::ComboBox::from_id_salt("cat-offset-join").selected_text(join).width(64.0).show_ui(ui, |ui| {
-                    for (i, (name, _)) in OFFSET_JOINS.iter().enumerate() {
-                        ui.selectable_value(&mut v.offset_join, i, *name);
+        egui::CollapsingHeader::new("Pathfinder").id_salt("cat-vector-pathfinder").default_open(true).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (op, label, tooltip) in PATHFINDER_OPS {
+                    if pathfinder_button(ui, *op, label, tooltip).clicked() {
+                        run_safe(app, label, |app| vector_ops::run_pathfinder(app, *op));
                     }
-                });
+                }
             });
-            if text_action(ui, "Apply", "Offset path").clicked() {
-                action = Some(Action::Offset(v.offset, v.offset_join));
-            }
-            ui.end_row();
         });
-        ui.horizontal(|ui| {
-            if super::icon_button(ui, "imagetracing", "Image trace").clicked() {
-                open_trace_window(app);
-            }
+        egui::CollapsingHeader::new("Path").id_salt("cat-vector-path").default_open(false).show(ui, |ui| path_group(app, ui));
+        let mut action: Option<Action> = None;
+        egui::CollapsingHeader::new("Adjust").id_salt("cat-vector-adjust").default_open(false).show(ui, |ui| {
+            let v = &mut app.cat.vector;
+            egui::Grid::new("cat-vector-grid").num_columns(3).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
+                ui.label("Simplify");
+                ui.add(egui::Slider::new(&mut v.simplify_level, 0.0..=100.0).max_decimals(0))
+                    .on_hover_text("0 = 기준점 최소, 100 = 원본에 가깝게 (50 = 1px 허용 오차)");
+                if text_action(ui, "Apply", "Simplify").clicked() {
+                    action = Some(Action::Simplify(v.simplify_level));
+                }
+                ui.end_row();
+                ui.label("Smooth");
+                ui.add(egui::Slider::new(&mut v.smooth_level, 0.0..=100.0).max_decimals(0)).on_hover_text("0 = 거의 그대로, 100 = 가장 부드럽게");
+                if text_action(ui, "Apply", "Smooth").clicked() {
+                    action = Some(Action::Smooth(v.smooth_level));
+                }
+                ui.end_row();
+                ui.label("Offset");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut v.offset).speed(0.5).range(-500.0..=500.0).suffix(" px")).on_hover_text("오프셋 거리 (음수면 안쪽)");
+                    let join = OFFSET_JOINS.get(v.offset_join).map_or("Miter", |(n, _)| *n);
+                    craft_ui::ComboBox::from_id_salt("cat-offset-join").selected_text(join).width(64.0).show_ui(ui, |ui| {
+                        for (i, (name, _)) in OFFSET_JOINS.iter().enumerate() {
+                            ui.selectable_value(&mut v.offset_join, i, *name);
+                        }
+                    });
+                });
+                if text_action(ui, "Apply", "Offset path").clicked() {
+                    action = Some(Action::Offset(v.offset, v.offset_join));
+                }
+                ui.end_row();
+            });
+        });
+        egui::CollapsingHeader::new("Trace").id_salt("cat-vector-trace").default_open(true).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if super::icon_button(ui, "imagetracing", "Image trace").clicked() {
+                    open_trace_window(app);
+                }
+            });
         });
         match action {
             Some(Action::Simplify(level)) => {
@@ -131,6 +142,76 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             None => {}
         }
     });
+}
+
+/// Path 그룹: 선택한 셰이프의 패스를 고치는 기능들
+fn path_group(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        if text_action(ui, "Clean Up", "Clean Up").on_hover_text("겹친 정점·일직선 위 정점·짧은 핸들을 정리하고 거의 닫힌 패스를 닫는다").clicked() {
+            if let Some(r) = run_safe(app, "Clean Up", path_tools::run_clean_up) {
+                notify(app, format!("Clean Up: 겹침 {} · 일직선 {} · 핸들 {} · 닫음 {}", r.merged, r.collinear, r.handles, r.closed));
+            }
+        }
+        if text_action(ui, "Add Anchors", "Add Anchor Points").on_hover_text("모든 세그먼트 중간에 정점을 추가한다 (모양 불변)").clicked() {
+            if let Some(n) = run_safe(app, "Add Anchor Points", path_tools::run_add_anchor_points) {
+                notify(app, format!("Add Anchor Points: 레이어 {n}개"));
+            }
+        }
+        if text_action(ui, "Close", "Close Path").on_hover_text("열린 서브패스를 직선으로 닫는다").clicked() {
+            if let Some(n) = run_safe(app, "Close Path", path_tools::run_close_paths) {
+                notify(app, format!("Close Path: {n}개"));
+            }
+        }
+        if text_action(ui, "Split Dashes", "Split Dashes").on_hover_text("대시 스트로크를 대시마다 독립된 열린 패스(실선)로 나눈다").clicked() {
+            if let Some(n) = run_safe(app, "Split Dashes", path_tools::run_split_dashes) {
+                notify(app, format!("Split Dashes: 조각 {n}개"));
+            }
+        }
+    });
+    let gap = &mut app.cat.vector.join_gap;
+    let join_gap = {
+        let mut clicked = false;
+        ui.horizontal(|ui| {
+            ui.label("Join");
+            ui.add(egui::DragValue::new(gap).speed(0.1).range(0.0..=100.0).suffix(" px")).on_hover_text("이 거리 안의 열린 끝점끼리 잇는다");
+            clicked = text_action(ui, "Apply", "Join").on_hover_text("선택한 셰이프의 열린 끝점을 잇는다. 이을 게 없고 열린 패스가 둘이면 직선으로 연결, 하나면 닫는다. 여러 레이어는 맨 위 레이어로 합친다").clicked();
+        });
+        clicked.then_some(*gap)
+    };
+    if let Some(g) = join_gap {
+        run_safe(app, "Join", |app| path_tools::run_join(app, g));
+    }
+    let mut average: Option<AverageAxis> = None;
+    ui.horizontal(|ui| {
+        ui.label("Average");
+        for (text, axis, tip) in [
+            ("H", AverageAxis::Horizontal, "Direct Selection 으로 고른 정점을 같은 가로선(평균 y)에 모은다"),
+            ("V", AverageAxis::Vertical, "Direct Selection 으로 고른 정점을 같은 세로선(평균 x)에 모은다"),
+            ("Both", AverageAxis::Both, "Direct Selection 으로 고른 정점을 평균 위치 한 점에 모은다"),
+        ] {
+            if text_action(ui, text, "Average").on_hover_text(tip).clicked() {
+                average = Some(axis);
+            }
+        }
+    });
+    if let Some(axis) = average {
+        run_safe(app, "Average", |app| path_tools::run_average(app, axis));
+    }
+    let extend = &mut app.cat.vector.extend;
+    let extend_len = {
+        let mut clicked = false;
+        ui.horizontal(|ui| {
+            ui.label("Extend");
+            ui.add(egui::DragValue::new(extend).speed(0.5).range(-1000.0..=1000.0).suffix(" px")).on_hover_text("열린 패스 양끝을 연장할 길이 (음수면 줄임)");
+            clicked = text_action(ui, "Apply", "Extend").on_hover_text("열린 서브패스 양끝을 직선으로 연장한다").clicked();
+        });
+        clicked.then_some(*extend)
+    };
+    if let Some(len) = extend_len {
+        if let Some(n) = run_safe(app, "Extend", |app| path_tools::run_extend(app, len)) {
+            notify(app, format!("Extend: {n}개"));
+        }
+    }
 }
 
 enum Action {

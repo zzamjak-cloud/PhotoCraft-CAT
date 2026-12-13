@@ -404,7 +404,8 @@ fn the_cat_vector_section_and_trace_window() {
     h.run_steps(6);
     assert!(h.state().cat.vector.trace.open);
     snapshot(&mut h, "cat-image-trace-window.png");
-    h.get_by_label("Trace").click();
+    // "Trace" 는 VECTOR 하위 그룹 제목과 창의 실행 버튼 둘이다 (창이 위에 그려져 뒤쪽이 버튼)
+    h.get_all_by_label("Trace").last().unwrap().click();
     h.run_steps(4);
     // 흰 배경(흑백 모드, Ignore White 꺼짐) → 흰 셰이프 하나
     assert!(h.state().cat.modals.is_empty());

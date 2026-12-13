@@ -269,6 +269,23 @@ pub fn remove_stroke(app: &mut PhotocraftApp, layer: LayerId) -> CatResult<()> {
     exec(app, "shape.edit", json!({"layer": layer.0, "stroke": Value::Null})).map(|_| ())
 }
 
+/// 셰이프 스트로크 대시 교체 (폭의 배수, 빈 배열이면 실선). 나머지 스트로크 속성은 유지
+pub fn set_stroke_dashes(app: &mut PhotocraftApp, layer: LayerId, dashes: &[f64]) -> CatResult<()> {
+    exec(app, "shape.edit", json!({"layer": layer.0, "stroke": {"dashes": dashes}})).map(|_| ())
+}
+
+/// Direct Selection 으로 고른 정점 (셰이프 레이어 대상만). 범위를 벗어난 인덱스는 버리고, 남은 게 없으면 None
+pub fn selected_anchors(app: &PhotocraftApp) -> Option<(LayerId, Vec<[usize; 2]>)> {
+    let ds = &app.ui.direct_selection;
+    let crate::tools::direct_select::PathRef::Layer(id) = ds.target? else { return None };
+    let st = app.session.active()?;
+    let LayerContent::Shape(sh) = &st.doc.layer(LayerId(id))?.content else { return None };
+    let mut anchors: Vec<[usize; 2]> = ds.anchors.iter().copied().filter(|[s, k]| sh.path.subpaths.get(*s).is_some_and(|sp| *k < sp.knots.len())).collect();
+    anchors.sort_unstable();
+    anchors.dedup();
+    (!anchors.is_empty()).then_some((LayerId(id), anchors))
+}
+
 /// 선택 영역 → Work Path (CAT makeWorkPath, tolerance 0.5~10 px)
 pub fn make_work_path(app: &mut PhotocraftApp, tolerance: f64) -> CatResult<()> {
     exec(app, "select.toWorkPath", json!({"tolerance": tolerance.clamp(0.5, 10.0)})).map(|_| ())
