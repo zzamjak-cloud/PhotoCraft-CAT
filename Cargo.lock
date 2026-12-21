@@ -5385,6 +5385,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "winit",
  "winresource",
  "winsafe",
@@ -5849,6 +5850,7 @@ dependencies = [
  "tar",
  "tempfile",
  "toml",
+ "toml_edit",
  "unicode-bidi",
  "ureq",
  "vectorcraft-geom",
@@ -8168,6 +8170,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

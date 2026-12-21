@@ -26,6 +26,8 @@ photocraft-codecs = { workspace = true }
 photocraft-io = { workspace = true }
 photocraft-format = { workspace = true }
 photocraft-automation = { workspace = true }
+# CAT 포크: `--mcp` 서버(`cat_mcp.rs`)의 런타임. photocraft-automation 이 이미 링크하는 버전.
+tokio = { version = "1", features = ["rt-multi-thread"] }
 photocraft-ui-egui = { workspace = true }
 # Pen tablet pressure/tilt on macOS and X11 (the workspace's one isolated unsafe helper crate).
 photocraft-tablet = { workspace = true }

@@ -31,6 +31,11 @@ function Copy-Contents([string]$From, [string]$To, [string[]]$Skip = @()) {
 try {
     # Unsaved work was handled before the app closed.
     Wait-Process -Id $AppPid -ErrorAction SilentlyContinue
+    # MCP servers started by AI clients ("PhotoCraft.exe --mcp") run this same file and would
+    # keep it locked. The client starts a new one when it reconnects.
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -eq $Exe -and $_.CommandLine -match '--mcp' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Milliseconds 500
 
     $Marker = Join-Path $Settings '.migrated-from-portable'

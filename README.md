@@ -172,6 +172,8 @@ photocraft-cli batch --help
 photocraft-cli mcp
 ```
 
+**PhotoCAT:** the installed app is the MCP server, so there is nothing else to download. Open **CAT Tools › AI AGENT**, choose the folders agents may use, and press **Register** next to Claude Code, Codex CLI, Antigravity, Gemini CLI, Claude Desktop or Cursor; then restart that client. To add it by hand, register the command `/Applications/PhotoCAT.app/Contents/MacOS/PhotoCraft --mcp` (Windows: `PhotoCraft.exe --mcp` in the install folder). While PhotoCAT is running, agents work in its open documents; when it is not, the server runs PhotoCAT in the background without a window. Either way agents get every command plus the CAT panel features (`cat.*` commands).
+
 The desktop app also offers an authenticated, loopback-only control channel (`photocraft --control`) for inspecting UI state, driving tools with pointer events, and taking offscreen screenshots. Every image in this README was rendered that way. See [`docs/control-protocol.md`](docs/control-protocol.md).
 
 ## Under the hood

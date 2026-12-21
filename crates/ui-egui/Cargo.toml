@@ -66,6 +66,8 @@ rayon = { workspace = true }
 ring = "0.17"
 # macOS 자체 업데이트 tarball 풀기 (`mac_update.rs`): craft-update 가 이미 링크하는 버전.
 tar = { version = "0.4", default-features = false }
+# CAT MCP 클라이언트 등록 (`cat/mcp/setup.rs`): Codex 의 config.toml 을 주석·서식 그대로 고친다. Cargo.lock 에 이미 있는 버전.
+toml_edit = "0.25"
 # Safe native UI-language APIs (Windows/macOS); no subprocess or web dependency.
 sys-locale = "=0.3.2"
 

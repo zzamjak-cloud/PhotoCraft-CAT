@@ -17,11 +17,24 @@ PhotoCraft(Rust/egui) 비상업 개인 포크. 표시 이름은 **PhotoCAT**, �
 | `features/` | 기능 로직 (CAT 기능 파일 1:1). UI 없음, `lib` 만 사용. 각 파일의 `run(...)` 이 버튼 진입점 |
 | `ui/` | 공용 위젯(`mod.rs`) + 섹션별 파일(`export, import, rename, guide, extra, nine_slice`), 아이콘(`icons/`, `include_bytes!`) |
 | `tests.rs` | 인프로세스 테스트 + 헬퍼(`test_app`, `new_doc`, `rect_layer`) |
+| `mcp/` | 에이전트 연동: 설정(`mod.rs`), `cat.*` 명령(`commands.rs`), 클라이언트 등록(`setup.rs`), 창 없는 앱(`windowless.rs`) |
 | `ui/vector.rs`, `features/vector_ops.rs` | **VECTOR** 섹션: Pathfinder 9종·Simplify·Smooth·Offset path·Image Trace 창 |
 
 벡터 엔진: `crates/vc-geom`·`vc-trace`·`vc-pathops` (패키지 `vectorcraft-*`, storytold/vectorcraft 에서 벤더링, `ATTRIBUTION.md`). 셰이프 ⇄ `PathData` 변환은 `lib/shape.rs` (`shape_path_region` = op 를 불리언으로 푼 nonzero 영역, `path_data_to_shape_path`, `map_subpaths`). Image Trace 기본 엔진은 `vectorcraft_trace`(`image_trace::run_vector`), CAT 원본은 Classic(`run`). Outline stroke/Expand path 는 `vectorcraft_pathops::{outline_stroke, offset_path}`.
 
 도크 연결: `dock.rs`(`Group::Cat`), `state.rs`(`Panels.cat`, 기본 true), `panels/dock.rs`(레일·본문), `panels/panel_docking.rs`(`catTools`/`nineSlice`), `menu_catalog.rs`(`window.panel.cat`), `menus/invoke.rs`.
+
+## AI 에이전트 연동 (MCP)
+
+MCP 서버는 원본 `photocraft-automation` 그대로다(도구 26개: `doc_*`, `command_*`, `ui_*` …). 포크는 배포·연결·CAT 명령만 더한다.
+
+- **서버 = 앱 바이너리**: `PhotoCraft --mcp` (`apps/photocraft/src/cat_mcp.rs`, 로거보다 먼저 분기, 창 없음). 시작할 때 앱이 떠 있으면(`<설정 폴더>/cat/mcp-control.token` 존재 + 포트 연결) 그 앱에 브리지, 아니면 같은 프로세스에 **창 없는 앱**(`cat/mcp/windowless.rs`: `PhotocraftApp` 을 창 없이 만들어 컨트롤 요청을 처리, 임시 포트·메모리 토큰으로 자기 자신에 브리지)을 띄운다. 그래서 앱이 꺼져 있어도 엔진 명령과 `cat.*` 가 모두 동작하고, `ui.screenshot`(= `doc_render_preview`)은 창 대신 활성 문서 합성 이미지를 돌려준다. 프레임 루프가 필요한 응답(`AfterInput`/`AfterJob`)만 거절한다. 모드는 서버 시작 때 정해진다. 별도 바이너리를 두지 않는 이유: macOS 자체 업데이트는 `Contents/MacOS/PhotoCraft` 하나만 교체한다. `photocraft-cli` 를 앱이 의존하면 `pdf-editable` 기능이 앱에 섞이므로 의존하지 않는다.
+- **앱의 기본 대기 포트**: `--control` 없이 시작해도 `cat_mcp::default_control` 이 `127.0.0.1:<port>`(기본 47826)를 연다. Preferences › Integrations › Allow Agent Control 또는 `mcp.json` 의 `enabled` 를 끄면 열지 않는다. 포트 충돌 등 실패는 경고만 남기고 앱은 뜬다.
+- **설정** `cat/mcp.json` (`cat::mcp::McpSettings`): `enabled`, `port`, `workFolder`(읽기·쓰기 1개), `readFolders`. 원본 `doc_open`/`doc_save` 권한은 앱 시작 때 고정되고(재시작 필요), `cat.*` 명령의 경로 검사는 호출마다 설정을 읽는다.
+- **`cat.*` 명령** (`cat/mcp/commands.rs`): `COMMANDS` 표 + `run` 의 `match`. `menus/invoke.rs` 가 실행, `control/dispatch.rs` 가 `engine.commands` 목록에 붙인다. 새 CAT 기능은 표와 `match` 에 한 줄씩. 경로 파라미터는 반드시 `write_path`/`read_path`/`doc_or_folder` 를 거친다(절대 경로, 허용 폴더 안).
+- **클라이언트 등록** (`cat/mcp/setup.rs`, UI `ui/agent.rs` = CAT Tools › AI AGENT): Claude Code·Codex CLI·Antigravity·Gemini CLI·Claude Desktop·Cursor 설정 파일에 `photocat` 항목(`command`=앱 실행 파일, `args`=`["--mcp"]`)을 넣는다. 직전 상태를 `.photocatbak` 로 백업, JSON 키 순서·TOML 주석 보존. 새 클라이언트는 `CLIENTS` 와 `config_path` 에 한 줄씩.
+- Windows 업데이트 도우미는 설치 전에 `--mcp` 서버 프로세스를 종료한다(같은 exe 를 잠그기 때문).
+- 검증: `cargo test -p photocraft-ui-egui --lib cat::mcp`, UI 는 `cat::tests::the_cat_agent`. 실제 세션은 `PHOTOCRAFT_CONFIG_DIR=<임시>` 로 `target/debug/photocraft --mcp` 에 JSON-RPC 를 흘려 본다.
 
 ## 라이브러리 우선 원칙
 

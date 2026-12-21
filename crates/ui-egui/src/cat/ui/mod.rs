@@ -1,6 +1,8 @@
 //! CAT 패널 UI: 공용 위젯(섹션, 아이콘 버튼, 체크박스, 드롭다운, 사이즈 프리셋, 진행 바, 모달)과 패널 본문.
 //! 섹션별 배치는 JP_Plugin `src/panels/*.tsx` (CAT index.html) 를 따른다.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agent;
 pub mod export;
 pub mod extra;
 pub mod guide;
@@ -33,6 +35,8 @@ pub fn tools_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     guide::show(app, ui);
     extra::show(app, ui);
     vector::show(app, ui);
+    #[cfg(not(target_arch = "wasm32"))]
+    agent::show(app, ui);
     progress_bar(app, ui);
     show_modals(app, ui.ctx());
 }

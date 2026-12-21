@@ -116,6 +116,9 @@ fn invoke_early_commands(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str,
     if id == "help.checkForUpdates" {
         return Some(crate::updates_ui::check(app, ctx, params.clone()));
     }
+    if let Some(result) = crate::cat::mcp::commands::invoke(app, id, params) {
+        return Some(result);
+    }
     if id == "layer.outlineStroke" {
         return Some(crate::cat::features::outline_stroke::run_outline(app).map(|l| json!({"layer": l.0})));
     }

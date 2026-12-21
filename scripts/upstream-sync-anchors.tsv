@@ -58,3 +58,8 @@ crates/ui-egui/src/panels/toolbar.rs	Tool::ShapeBuilder, Tool::Knife	CAT VECTOR 
 crates/ui-egui/src/cat/features/shape_builder.rs	pub fn run_shape_builder\(	CAT VECTOR Shape Builder 도구 지오메트리
 crates/ui-egui/src/cat/features/knife.rs	pub fn run_knife\(	CAT VECTOR Knife 도구 지오메트리
 crates/ui-egui/src/tools/cat_vector_tools.rs	pub fn pointer\(	CAT VECTOR 캔버스 도구 입력·오버레이
+apps/photocraft/src/main.rs	cat_mcp::run_if_requested	--mcp 서버 진입점 (로거보다 먼저)
+apps/photocraft/src/main.rs	cat_mcp::default_control	에이전트 연동 기본 컨트롤 포트
+crates/ui-egui/src/menus/invoke.rs	cat::mcp::commands::invoke	cat.* 명령 실행
+crates/ui-egui/src/control/dispatch.rs	cat::mcp::commands::list	cat.* 명령 목록(engine.commands)
+crates/automation/src/server/conventions.rs	CAT Tools › AI AGENT	MCP 안내 문구의 cat.* 설명

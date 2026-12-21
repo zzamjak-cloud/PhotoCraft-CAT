@@ -457,6 +457,39 @@ fn snapshot(h: &mut egui_kittest::Harness<'static, PhotocraftApp>, name: &str) {
 }
 
 #[test]
+fn the_cat_agent_section_registers_and_unregisters_a_client() {
+    use crate::cat::mcp::{McpSettings, setup};
+    use egui_kittest::kittest::Queryable;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut h = harness(dir.path());
+    for (k, v) in h.state_mut().cat.settings.sections.iter_mut() {
+        *v = k == "AI AGENT";
+    }
+    h.state_mut().cat.settings.sections.insert("AI AGENT".into(), true);
+    h.state_mut().cat.agent.home = Some(home.clone());
+    h.run_steps(4);
+    snapshot(&mut h, "cat-agent-section.png");
+
+    // 첫 줄이 Claude Code
+    let claude = home.join(".claude.json");
+    let registered = |path: &Path| std::fs::read_to_string(path).is_ok_and(|t| t.contains(setup::SERVER_NAME));
+    h.get_all_by_label("Register").next().unwrap().click();
+    h.run_steps(4);
+    assert!(registered(&claude), "Claude Code 설정에 서버 항목이 생긴다");
+    assert!(std::fs::read_to_string(&claude).unwrap().contains("--mcp"));
+    assert_eq!(h.get_all_by_label("Unregister").count(), 1);
+    h.get_by_label("Unregister").click();
+    h.run_steps(4);
+    assert!(!registered(&claude));
+
+    // 체크를 끄면 설정 파일에 저장된다
+    h.get_by_label("Allow agents").click();
+    h.run_steps(4);
+    assert!(!McpSettings::load(Some(&dir.path().join("cat"))).enabled);
+}
+
+#[test]
 fn window_menu_toggles_the_cat_group() {
     let (mut app, _dir) = test_app();
     let ctx = egui::Context::default();

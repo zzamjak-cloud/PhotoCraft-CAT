@@ -36,6 +36,7 @@ mod appearance;
 mod apple_events;
 mod caps_lock;
 mod caption_style;
+mod cat_mcp;
 mod control_server;
 mod crash_guard;
 mod cursor;
@@ -288,11 +289,15 @@ fn control_setup(
     auth: photocraft_automation::args::ControlArgs,
     automation: &photocraft_automation::args::AutomationArgs,
 ) -> Option<(std::net::TcpListener, String, photocraft_automation::workspace::AuthorizedWorkspace)> {
-    let (port, warning) = control_port_for(cli_port, &integrations(services::prefs_file().as_deref()));
+    let prefs = integrations(services::prefs_file().as_deref());
+    let (port, warning) = control_port_for(cli_port, &prefs);
     if let Some(warning) = &warning {
         eprint!("{warning}");
     }
-    let port = port?;
+    // CAT 포크: 포트를 지정하지 않은 평소 시작은 에이전트 연동 기본 포트로 대기한다 (Allow Agent Control 이 켜져 있을 때).
+    let Some(port) = port else {
+        return if prefs.allow_agent_control && warning.is_none() { cat_mcp::default_control(automation) } else { None };
+    };
     let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => listener,
         Err(error) => {
@@ -343,6 +348,10 @@ fn main() -> eframe::Result {
     // Before anything starts a thread: may re-execute this process with glibc tuned to return
     // the memory of closed documents (#8743).
     photocraft_engine::malloc_tuning::apply();
+    // CAT 포크: `--mcp` 는 창 없이 MCP 서버로 돈다. stdout 이 프로토콜이라 로거보다 먼저 가른다.
+    if let Some(code) = cat_mcp::run_if_requested(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     // Then, so the panic hook and every start-up warning are recorded (`logging`).
     let logger = logging::install();
     crash_guard::install_hook();

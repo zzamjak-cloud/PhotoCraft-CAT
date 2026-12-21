@@ -33,7 +33,13 @@ fn engine_methods(app: &mut PhotocraftApp, ctx: &egui::Context, req: &ControlReq
     Some(match req.method.as_str() {
         "ui.context.choose" => context_choose(app, ctx, &req.params),
         "engine.execute" | "ui.menu.invoke" => execute_command(app, ctx, req),
-        "engine.commands" => wrap(app.run("command.list", json!({}))),
+        // CAT 포크: `cat.*` 명령을 목록 끝에 붙인다.
+        "engine.commands" => wrap(app.run("command.list", json!({})).map(|mut list| {
+            if let Some(items) = list.as_array_mut() {
+                items.extend(crate::cat::mcp::commands::list(app));
+            }
+            list
+        })),
         // Background jobs (#210): running ones with progress, then the last few that ended.
         "jobs.list" => wrap(app.session.execute("jobs.list", json!({})).map_err(|e| e.to_string())),
         "jobs.cancel" => jobs_cancel(app, &req.params),

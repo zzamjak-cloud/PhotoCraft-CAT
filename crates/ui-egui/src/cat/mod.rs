@@ -7,6 +7,7 @@
 
 pub mod features;
 pub mod lib;
+pub mod mcp;
 pub mod store;
 pub mod ui;
 
@@ -115,6 +116,9 @@ pub struct CatState {
     pub(crate) modal_pass: Option<u64>,
     /// VECTOR 섹션 입력값·Image Trace 창 (저장하지 않음)
     pub vector: ui::vector::VectorState,
+    /// AI AGENT 섹션 상태 (저장하지 않음; 설정은 `mcp::McpSettings`)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub agent: ui::agent::AgentState,
 }
 
 impl CatState {
