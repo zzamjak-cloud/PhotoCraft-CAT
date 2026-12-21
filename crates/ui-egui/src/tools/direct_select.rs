@@ -1021,10 +1021,13 @@ fn marquee(app: &mut PhotocraftApp, start: [f64; 2], end: [f64; 2], add: bool) {
 /// Arrow keys with Direct Selection and selected anchors (#4486), as in Photoshop: nudge them
 /// 1 px (⇧ 10 px) through `path.moveAnchors`, one history step per press. Not while a drag is
 /// in progress. Returns true when a key was used.
+/// 펜·앵커 도구·셰이프 도구에서 ⌘(Ctrl) 로 고른 앵커도 같다: ⌘ 를 놓은 뒤에도, 누른 채로도 옮긴다.
 pub fn arrow_keys(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
     cancel_stale(app);
     let ds = &app.ui.direct_selection;
-    let Some(target) = ds.target.filter(|_| app.ui.tool == Tool::DirectSelection && !ds.anchors.is_empty() && ds.drag.is_none()) else {
+    let own = app.ui.tool == Tool::DirectSelection;
+    let tool_ok = own || (direct(app, Modifiers::COMMAND) && ds.signature.is_none());
+    let Some(target) = ds.target.filter(|_| tool_ok && !ds.anchors.is_empty() && ds.drag.is_none()) else {
         return false;
     };
     // The anchors belong to a path the canvas no longer offers (another saved path picked in the
@@ -1038,10 +1041,21 @@ pub fn arrow_keys(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
     use egui::Key;
     let keys = [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, -1.0), (Key::ArrowDown, 0.0, 1.0)];
     for (key, ux, uy) in keys {
-        // ⇧ first: `consume_key` ignores an extra ⇧.
-        for mods in [Modifiers::SHIFT, Modifiers::NONE] {
+        // ⇧ first: `consume_key` ignores an extra ⇧. 임시 Direct Selection 은 ⌘ 를 누른 채로도 받는다.
+        for mods in [Modifiers::COMMAND | Modifiers::SHIFT, Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::NONE] {
+            if own && mods.command {
+                continue;
+            }
             if ctx.input_mut(|i| i.consume_key(mods, key)) {
                 let k = if mods.shift { 10.0 } else { 1.0 };
+                if target == PathRef::Pen {
+                    // 그리는 중인 펜 패스는 문서에 없다: 초안을 직접 옮긴다.
+                    let base = app.ui.pen.as_ref().map(crate::vector_ui::pen_path);
+                    if let Some(p) = base.and_then(|b| Edit::Anchors(anchors).preview(&b, [0.0, 0.0], [ux * k, uy * k])) {
+                        crate::vector_ui::pen_replace(app, &p);
+                    }
+                    return true;
+                }
                 let extra = extra_params(app);
                 let mut params = if extra.is_empty() {
                     json!({"anchors": anchors, "move": [ux * k, uy * k]})

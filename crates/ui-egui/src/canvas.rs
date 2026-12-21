@@ -2013,11 +2013,11 @@ fn draw_default_tool_cursor(app: &mut PhotocraftApp, ui: &mut egui::Ui, input: &
                 paint_bucket_cursor(app, painter, p)
             }
         }
-        // 펜 도구의 ⌘/Ctrl: Path Selection 화살표. 정밀 커서 설정이면 십자.
+        // 펜 도구의 ⌘/Ctrl: Direct Selection 화살표. 정밀 커서 설정이면 십자.
         Tool::Pen | Tool::FreeformPen | Tool::CurvaturePen | Tool::AddAnchorPoint | Tool::DeleteAnchorPoint | Tool::ConvertPoint
             if crate::direct_select::acts_direct(app, crate::workspace_ui::sticky_mods(app, ui.input(|i| i.modifiers))) =>
         {
-            if precise_other_cursor(app) { egui::CursorIcon::Crosshair } else { cursors::path_selection_cursor(ui.ctx(), p) }
+            if precise_other_cursor(app) { egui::CursorIcon::Crosshair } else { cursors::direct_selection_cursor(ui.ctx(), p) }
         }
         // 펜의 ⌥ 로 앵커 위: 포토샵처럼 핸들을 없애는 Convert Point 커서 (닫기·잇기 커서보다 먼저).
         Tool::Pen

@@ -326,6 +326,26 @@ fn arrow_keys_nudge_the_selected_anchors() {
     assert_eq!(work(&app), before);
 }
 
+/// 펜 도구에서 ⌘ 마키로 고른 앵커들도 방향키로 옮긴다(⌘ 를 놓은 뒤에도, 누른 채로도, ⇧ 는 10 px).
+#[test]
+fn arrow_keys_nudge_anchors_picked_with_the_pens_command_marquee() {
+    let mut app = app(Tool::Pen);
+    with_path(&mut app);
+    drag(&mut app, [20.0, 100.0], [140.0, 140.0], Modifiers::COMMAND);
+    assert_eq!(app.ui.direct_selection.anchors.len(), 2, "the marquee picked the bottom anchors");
+    let n = steps(&app);
+    assert!(press(&mut app, egui::Key::ArrowRight, Modifiers::NONE));
+    assert_eq!((anchor(&app, 2), anchor(&app, 3)), (Point::new(121.0, 120.0), Point::new(41.0, 120.0)));
+    assert!(press(&mut app, egui::Key::ArrowUp, Modifiers::SHIFT));
+    assert_eq!((anchor(&app, 2), anchor(&app, 3)), (Point::new(121.0, 110.0), Point::new(41.0, 110.0)), "⇧ nudges 10 px");
+    assert!(press(&mut app, egui::Key::ArrowLeft, Modifiers::COMMAND));
+    assert!(press(&mut app, egui::Key::ArrowLeft, Modifiers::COMMAND | Modifiers::SHIFT));
+    assert_eq!((anchor(&app, 2), anchor(&app, 3)), (Point::new(110.0, 110.0), Point::new(30.0, 110.0)), "with ⌘ still held");
+    assert_eq!(anchor(&app, 0), Point::new(40.0, 40.0), "unselected anchors stay");
+    assert_eq!(steps(&app), n + 4, "one history step per press");
+    assert_eq!(app.ui.direct_selection.anchors.len(), 2, "the selection follows the nudge");
+}
+
 /// #5475: ⇧ during an anchor drag locks it to 45°, whether it's held from the press or added later.
 #[test]
 fn shift_locks_an_anchor_drag_to_45_degrees() {

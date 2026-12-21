@@ -156,11 +156,20 @@ pub fn pen_cursor(ctx: &egui::Context, tool: Tool, p: Pos2) -> egui::CursorIcon 
     egui::CursorIcon::None
 }
 
-/// Path Selection 도구(그리고 펜의 ⌘)의 커서: 툴바 아이콘(검은 화살표)을 그 끝을 `p` 에 맞춰 그린다.
+/// Path Selection 도구의 커서: 툴바 아이콘(검은 화살표)을 그 끝을 `p` 에 맞춰 그린다.
 /// 화면 배율로 SVG 를 그리므로 레티나에서도 깨지지 않는다.
 pub(crate) fn path_selection_cursor(ctx: &egui::Context, p: Pos2) -> egui::CursorIcon {
-    // 화살촉 끝은 24 단위 상자의 (4, 4).
-    crate::icons::cursor(ctx, crate::icons::tool_icon(Tool::PathSelection), p, vec2(4.0, 4.0) / 24.0, 22.0);
+    arrow_cursor(ctx, Tool::PathSelection, p)
+}
+
+/// 펜·앵커 도구의 ⌘ 커서: 그때 동작하는 Direct Selection 의 툴바 아이콘.
+pub(crate) fn direct_selection_cursor(ctx: &egui::Context, p: Pos2) -> egui::CursorIcon {
+    arrow_cursor(ctx, Tool::DirectSelection, p)
+}
+
+fn arrow_cursor(ctx: &egui::Context, tool: Tool, p: Pos2) -> egui::CursorIcon {
+    // 두 아이콘 모두 화살촉 끝은 24 단위 상자의 (4, 4).
+    crate::icons::cursor(ctx, crate::icons::tool_icon(tool), p, vec2(4.0, 4.0) / 24.0, 22.0);
     egui::CursorIcon::None
 }
 
