@@ -460,8 +460,10 @@ fn commit_path_current(app: &mut PhotocraftApp, pen: &PenPath, closed: bool, fre
         // The selected shape layer keeps its fill and stroke; the new component cuts, intersects…
         app.run("shape.create", json!({"kind": "path", "path": path, "addTo": layer, "op": op}))
     } else if app.ui.tool_options.vector_mode == "shape" {
-        let fill = if closed { fill_param(app) } else { Value::Null };
-        let stroke = if closed {
+        // 열린 패스도 선택한 셰이프의 모양을 이어받는다. 그 셰이프에 획이 없으면 보이도록 아래 기본 획.
+        let inherited = super::shapes::selected_appearance(app).filter(|(_, stroke)| stroke.is_some()).is_some();
+        let fill = if closed || inherited { fill_param(app) } else { Value::Null };
+        let stroke = if closed || inherited {
             stroke_param(app)
         } else {
             let mut stroke = app.ui.tool_options.shape_stroke.params();
@@ -682,8 +684,8 @@ fn commit_resumed_on_layer(app: &mut PhotocraftApp, pen: &PenPath, path: &Value,
     };
     let mut params = json!({"layer": id, "path": p});
     if closed && sh.fill.is_none() && sh.path.subpaths.iter().all(|s| !s.closed) {
-        params["fill"] = fill_param(app);
-        params["stroke"] = stroke_param(app);
+        params["fill"] = super::shapes::tool_fill_param(app);
+        params["stroke"] = super::shapes::tool_stroke_param(app);
     }
     Some(app.run("shape.edit", params))
 }

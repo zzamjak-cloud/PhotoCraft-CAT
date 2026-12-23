@@ -16,7 +16,32 @@ pub(super) fn hex(c: [f32; 4]) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
+/// 활성 레이어가 셰이프면 그 채우기·획: 옵션 바가 그 값을 보여 주므로(`shape_options`), 다음 셰이프도
+/// 도구에 남은 값이 아니라 보이는 값(Properties › Appearance 로 바꾼 것 포함)을 이어받는다.
+pub(super) fn selected_appearance(app: &PhotocraftApp) -> Option<(Option<photocraft_doc::Fill>, Option<photocraft_doc::ShapeStroke>)> {
+    let st = app.session.active()?;
+    match &st.doc.layer(st.active_layer?)?.content {
+        photocraft_doc::LayerContent::Shape(sh) => Some((sh.fill.clone(), sh.stroke.clone().filter(|s| s.width > 0.0))),
+        _ => None,
+    }
+}
+
+fn stroke_params(s: &photocraft_doc::ShapeStroke) -> Value {
+    let mut p = crate::shape_stroke_ui::StrokeOptions::from(s).params();
+    p["width"] = json!(s.width);
+    p["color"] = paint_param(&s.paint);
+    p
+}
+
 pub(super) fn stroke_param(app: &PhotocraftApp) -> Value {
+    if let Some((_, stroke)) = selected_appearance(app) {
+        return stroke.as_ref().map_or(Value::Null, stroke_params);
+    }
+    tool_stroke_param(app)
+}
+
+/// 도구에 남은 획(선택한 셰이프와 무관): 이어 그려 닫는 그 레이어 자신에게 쓴다.
+pub(super) fn tool_stroke_param(app: &PhotocraftApp) -> Value {
     let o = &app.ui.tool_options;
     if o.stroke_width <= 0.0 {
         return Value::Null;
@@ -186,6 +211,13 @@ fn line_history_name(tool: Tool) -> Option<&'static str> {
 }
 
 pub(super) fn fill_param(app: &PhotocraftApp) -> Value {
+    if let Some((fill, _)) = selected_appearance(app) {
+        return fill.as_ref().map_or(Value::Null, paint_param);
+    }
+    tool_fill_param(app)
+}
+
+pub(super) fn tool_fill_param(app: &PhotocraftApp) -> Value {
     if app.ui.tool_options.shape_fill { tool_paint_param(app, false) } else { Value::Null }
 }
 
@@ -258,12 +290,10 @@ pub(super) fn shape_preview(app: &PhotocraftApp, tool: Tool, start: [f64; 2], en
     let o = &app.ui.tool_options;
     let path = shape_outline(app, tool, start, end, mods)?;
     let paint = !draws_path(o);
-    Some(photocraft_doc::ShapeLayer {
-        path,
-        fill: (paint && o.shape_fill).then(|| tool_paint(app, false)),
-        stroke: (paint && o.stroke_width > 0.0).then(|| o.shape_stroke.stroke(o.stroke_width, tool_paint(app, true))),
-        ..Default::default()
-    })
+    let (fill, stroke) = selected_appearance(app).unwrap_or_else(|| {
+        (o.shape_fill.then(|| tool_paint(app, false)), (o.stroke_width > 0.0).then(|| o.shape_stroke.stroke(o.stroke_width, tool_paint(app, true))))
+    });
+    Some(photocraft_doc::ShapeLayer { path, fill: fill.filter(|_| paint), stroke: stroke.filter(|_| paint), ..Default::default() })
 }
 
 /// Shape-tool drag preview using the same path and vector stroke geometry as the commit.

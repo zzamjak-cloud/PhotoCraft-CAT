@@ -494,6 +494,7 @@ fn transparent_and_absent_paints_remain_distinct_and_open_pen_keeps_foreground()
     assert_eq!(shape(&app).cache.as_ref().unwrap().pixel(40, 40), vec![0.0; 4]);
     set_tool_paint(&mut app, false, PaintChange::None).unwrap();
     set_tool_paint(&mut app, true, PaintChange::None).unwrap();
+    app.session.set_active_layer(None); // 선택한 셰이프가 없어야 도구 값이 쓰인다
     finish_shape(&mut app, Tool::Triangle, [20.0, 20.0], [80.0, 70.0], Modifiers::NONE);
     assert!(shape(&app).fill.is_none() && shape(&app).stroke.is_none());
     let foreground = [0.836521, 0.125468, 0.745632, 0.438271];
@@ -504,6 +505,36 @@ fn transparent_and_absent_paints_remain_distinct_and_open_pen_keeps_foreground()
     assert!(shape(&app).fill.is_none());
     assert!(!shape(&app).path.subpaths[0].closed);
     assert_eq!(shape(&app).stroke.as_ref().unwrap().paint, solid_paint(foreground));
+}
+
+/// 선택한 셰이프의 모양(Properties › Appearance 로 바꾼 것 포함)을 다음 셰이프·펜 패스가 이어받는다:
+/// 닫힌 패스도, 열린 패스도. 도구에 남은 값은 선택한 셰이프가 없을 때만 쓰인다.
+#[test]
+fn the_next_shape_and_pen_path_take_the_selected_shapes_appearance() {
+    let mut app = app("rgb", 8);
+    app.ui.tool_options.shape_fill = false;
+    app.ui.tool_options.stroke_width = 1.0;
+    finish_shape(&mut app, Tool::Rectangle, [10.0, 10.0], [40.0, 40.0], Modifiers::NONE);
+    assert!(shape(&app).fill.is_none(), "the tool draws outlines");
+    // Properties › Appearance 가 쓰는 명령으로 선택한 셰이프만 바꾼다.
+    let id = app.session.active().unwrap().active_layer.unwrap().0;
+    let (red, blue) = ([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]);
+    app.run("shape.edit", json!({"layer": id, "fill": red, "stroke": {"color": blue, "width": 5.0}})).unwrap();
+    let want = (shape(&app).fill.clone(), shape(&app).stroke.clone());
+    assert_eq!(want.0, Some(solid_paint(red)));
+    let preview = shape_preview(&app, Tool::Rectangle, [50.0, 10.0], [90.0, 40.0], Modifiers::NONE).unwrap();
+    assert_eq!((preview.fill, preview.stroke), want, "the drag preview shows it");
+    finish_shape(&mut app, Tool::Rectangle, [50.0, 10.0], [90.0, 40.0], Modifiers::NONE);
+    assert_ne!(app.session.active().unwrap().active_layer.unwrap().0, id, "a new layer");
+    assert_eq!((shape(&app).fill.clone(), shape(&app).stroke.clone()), want);
+    app.ui.tool_options.vector_mode = "shape".into();
+    for closed in [true, false] {
+        let knots = vec![[[20.0, 60.0]; 3], [[80.0, 60.0]; 3], [[50.0, 90.0]; 3]];
+        app.ui.pen = Some(PenPath { knots, owner: super::capture_pen_owner(&app), ..Default::default() });
+        assert!(pen_commit(&mut app, closed));
+        assert_eq!(shape(&app).path.subpaths[0].closed, closed);
+        assert_eq!((shape(&app).fill.clone(), shape(&app).stroke.clone()), want, "closed {closed}");
+    }
 }
 
 #[test]
@@ -706,6 +737,7 @@ fn tool_gradient_paints_reach_the_preview_and_the_next_shape() {
         assert_eq!(committed.cache.as_ref().unwrap(), &rendered, "{mode}/{depth}");
         set_tool_paint(&mut app, true, PaintChange::Color([0.0, 1.0, 0.0, 1.0])).unwrap();
         assert!(app.ui.tool_options.shape_stroke_gradient.is_none());
+        app.session.set_active_layer(None); // 선택한 셰이프가 없어야 도구 값이 쓰인다
         finish_shape(&mut app, Tool::Rectangle, [20.0, 20.0], [100.0, 80.0], Modifiers::NONE);
         assert_eq!(shape(&app).stroke.as_ref().unwrap().paint, solid_paint([0.0, 1.0, 0.0, 1.0]));
         assert_eq!(shape(&app).fill, Some(test_gradient()), "the fill keeps its gradient");
