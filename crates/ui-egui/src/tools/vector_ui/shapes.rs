@@ -1,6 +1,6 @@
 use super::options::{draws_path, solid_paint};
 use super::overlay::path_lines;
-use super::{Affine, Color32, PhotocraftApp, Tokens, Tool, ToolOptions, Value, ViewXform, json, paint_param};
+use super::{Affine, Color32, LayerContent, PhotocraftApp, Tokens, Tool, ToolOptions, Value, ViewXform, json, paint_param};
 
 pub fn is_shape_tool(t: Tool) -> bool {
     matches!(t, Tool::Rectangle | Tool::EllipseShape | Tool::Triangle | Tool::Polygon | Tool::Star | Tool::Line | Tool::CustomShape)
@@ -21,12 +21,49 @@ pub(super) fn hex(c: [f32; 4]) -> String {
 pub(super) fn selected_appearance(app: &PhotocraftApp) -> Option<(Option<photocraft_doc::Fill>, Option<photocraft_doc::ShapeStroke>)> {
     let st = app.session.active()?;
     match &st.doc.layer(st.active_layer?)?.content {
-        photocraft_doc::LayerContent::Shape(sh) => Some((sh.fill.clone(), sh.stroke.clone().filter(|s| s.width > 0.0))),
+        LayerContent::Shape(sh) => Some((sh.fill.clone(), sh.stroke.clone().filter(|s| s.width > 0.0))),
         _ => None,
     }
 }
 
-fn stroke_params(s: &photocraft_doc::ShapeStroke) -> Value {
+/// 다음 닫힌 패스·셰이프가 이어받을 모양. 채우기 없는 열린 패스는 원래 채우기가 없는 것이라 이어받지
+/// 않는다(도구 값을 쓴다): 이어받으면 열린 패스 다음의 닫힌 패스가 아웃라인만 남는다.
+fn next_appearance(app: &PhotocraftApp) -> Option<(Option<photocraft_doc::Fill>, Option<photocraft_doc::ShapeStroke>)> {
+    let st = app.session.active()?;
+    match &st.doc.layer(st.active_layer?)?.content {
+        LayerContent::Shape(sh) if sh.fill.is_none() && sh.path.subpaths.iter().all(|s| !s.closed) => None,
+        _ => selected_appearance(app),
+    }
+}
+
+/// 마지막으로 본 활성 셰이프와 그 채우기·획 ([`remember_appearance`]).
+pub(crate) type SeenShape = (photocraft_doc::LayerId, Option<photocraft_doc::Fill>, Option<photocraft_doc::ShapeStroke>);
+
+/// 매 프레임: 셰이프를 선택하거나 그 모양을 바꾸면 채우기·획을 도구 값으로 기억해, 다른 레이어로
+/// 옮긴 뒤(재시작 포함)에도 다음 셰이프가 마지막 셰이프를 따른다. 바뀐 때만 써서 그 뒤에 옵션 바에서
+/// 고른 값을 덮지 않는다.
+pub(crate) fn remember_appearance(app: &mut PhotocraftApp) {
+    let layer = app.session.active().and_then(|st| st.active_layer);
+    let seen = layer.zip(next_appearance(app)).map(|(id, (fill, stroke))| (id, fill, stroke));
+    if app.prefs_rt.seen_shape == seen {
+        return;
+    }
+    app.prefs_rt.seen_shape = seen.clone();
+    let Some((_, fill, stroke)) = seen else { return };
+    let o = &mut app.ui.tool_options;
+    // 단색도 여기 둔다: 전경·배경색은 그대로 두고, 나중에 붓 색을 바꿔도 셰이프 색은 따라 바뀌지 않는다.
+    o.shape_fill = fill.is_some();
+    if fill.is_some() {
+        o.shape_fill_gradient = fill;
+    }
+    o.stroke_width = stroke.as_ref().map_or(0.0, |s| s.width);
+    if let Some(stroke) = stroke {
+        o.shape_stroke = crate::shape_stroke_ui::StrokeOptions::from(&stroke);
+        o.shape_stroke_gradient = Some(stroke.paint);
+    }
+}
+
+pub(super) fn stroke_params(s: &photocraft_doc::ShapeStroke) -> Value {
     let mut p = crate::shape_stroke_ui::StrokeOptions::from(s).params();
     p["width"] = json!(s.width);
     p["color"] = paint_param(&s.paint);
@@ -34,7 +71,7 @@ fn stroke_params(s: &photocraft_doc::ShapeStroke) -> Value {
 }
 
 pub(super) fn stroke_param(app: &PhotocraftApp) -> Value {
-    if let Some((_, stroke)) = selected_appearance(app) {
+    if let Some((_, stroke)) = next_appearance(app) {
         return stroke.as_ref().map_or(Value::Null, stroke_params);
     }
     tool_stroke_param(app)
@@ -211,7 +248,7 @@ fn line_history_name(tool: Tool) -> Option<&'static str> {
 }
 
 pub(super) fn fill_param(app: &PhotocraftApp) -> Value {
-    if let Some((fill, _)) = selected_appearance(app) {
+    if let Some((fill, _)) = next_appearance(app) {
         return fill.as_ref().map_or(Value::Null, paint_param);
     }
     tool_fill_param(app)
@@ -290,7 +327,7 @@ pub(super) fn shape_preview(app: &PhotocraftApp, tool: Tool, start: [f64; 2], en
     let o = &app.ui.tool_options;
     let path = shape_outline(app, tool, start, end, mods)?;
     let paint = !draws_path(o);
-    let (fill, stroke) = selected_appearance(app).unwrap_or_else(|| {
+    let (fill, stroke) = next_appearance(app).unwrap_or_else(|| {
         (o.shape_fill.then(|| tool_paint(app, false)), (o.stroke_width > 0.0).then(|| o.shape_stroke.stroke(o.stroke_width, tool_paint(app, true))))
     });
     Some(photocraft_doc::ShapeLayer { path, fill: fill.filter(|_| paint), stroke: stroke.filter(|_| paint), ..Default::default() })

@@ -63,3 +63,5 @@ apps/photocraft/src/main.rs	cat_mcp::default_control	에이전트 연동 기본 
 crates/ui-egui/src/menus/invoke.rs	cat::mcp::commands::invoke	cat.* 명령 실행
 crates/ui-egui/src/control/dispatch.rs	cat::mcp::commands::list	cat.* 명령 목록(engine.commands)
 crates/automation/src/server/conventions.rs	CAT Tools › AI AGENT	MCP 안내 문구의 cat.* 설명
+crates/ui-egui/src/app.rs	restore_current_tool_only	Tool Presets 의 Current Tool Only 저장·복원
+crates/ui-egui/src/app/frame.rs	vector_ui::remember_appearance	마지막 셰이프의 채우기·획 기억

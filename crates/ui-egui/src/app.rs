@@ -239,6 +239,7 @@ impl PhotocraftApp {
         prefs_ui::load(&mut app);
         layers_panel_ui::restore_options(&mut app);
         histogram_panel::restore_options(&mut app);
+        crate::preset_panels::restore_current_tool_only(&mut app);
         // After the saved preferences, which say whether the set was already offered.
         kys_import::offer_import(&mut app);
         // File › Scripts › Script Events Manager: "Start Application".

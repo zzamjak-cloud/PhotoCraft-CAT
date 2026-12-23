@@ -2,7 +2,7 @@ use super::curvature::{curvature_hit, curvature_refresh};
 use super::options::selected_shape;
 use super::path_ops::{targeted_vector_mask, targeted_vector_mask_id, work_path_shown};
 use super::shapes::{fill_param, stroke_param};
-use super::{Document, LayerContent, Path, PenPath, PhotocraftApp, Resumed, Tokens, Tool, ToolOptions, Value, json, vec2};
+use super::{Document, LayerContent, Path, PenPath, PhotocraftApp, Resumed, Tokens, Tool, ToolOptions, Value, json, paint_param, vec2};
 
 // ---------------------------------------------------------------------------------------------
 // Pen
@@ -461,15 +461,16 @@ fn commit_path_current(app: &mut PhotocraftApp, pen: &PenPath, closed: bool, fre
         app.run("shape.create", json!({"kind": "path", "path": path, "addTo": layer, "op": op}))
     } else if app.ui.tool_options.vector_mode == "shape" {
         // 열린 패스도 선택한 셰이프의 모양을 이어받는다. 그 셰이프에 획이 없으면 보이도록 아래 기본 획.
-        let inherited = super::shapes::selected_appearance(app).filter(|(_, stroke)| stroke.is_some()).is_some();
-        let fill = if closed || inherited { fill_param(app) } else { Value::Null };
-        let stroke = if closed || inherited {
-            stroke_param(app)
+        let inherited = super::shapes::selected_appearance(app).and_then(|(fill, stroke)| Some((fill, stroke?)));
+        let (fill, stroke) = if closed {
+            (fill_param(app), stroke_param(app))
+        } else if let Some((fill, stroke)) = inherited {
+            (fill.as_ref().map_or(Value::Null, paint_param), super::shapes::stroke_params(&stroke))
         } else {
             let mut stroke = app.ui.tool_options.shape_stroke.params();
             stroke["width"] = json!(app.ui.tool_options.stroke_width.max(1.0));
             stroke["color"] = json!(app.session.tools.foreground);
-            stroke
+            (Value::Null, stroke)
         };
         app.run("shape.create", json!({"kind": "path", "path": path, "fill": fill, "stroke": stroke, "historyName": freeform.then_some("Freeform Pen")}))
     } else if let Some((name, p)) =

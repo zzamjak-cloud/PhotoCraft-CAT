@@ -113,3 +113,18 @@ fn reorder_index_accounts_for_the_removed_row() {
     assert_eq!(super::panels::reorder_index(&n, "A", "B", false), None);
     assert_eq!(super::panels::reorder_index(&n, "B", "A", true), None);
 }
+
+/// Current Tool Only 를 켜고 앱을 다시 시작해도(저장된 환경설정으로 새로 만든 앱) 켜져 있고, 끄면 꺼져 있다.
+#[test]
+fn current_tool_only_survives_a_restart() {
+    let mut h = harness(&["01_Pen"]);
+    for on in [true, false] {
+        h.get_by_label("Current Tool Only").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.presets_ui.current_tool_only, on);
+        let saved = h.state().session.prefs_to_json();
+        let services = crate::Services { load_prefs: Some(Box::new(move || Some(saved.clone()))), ..Default::default() };
+        let restarted = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+        assert_eq!(restarted.ui.presets_ui.current_tool_only, on, "after a restart");
+    }
+}

@@ -59,6 +59,23 @@ pub struct PresetUi {
     pub search: BTreeMap<String, String>,
 }
 
+const CURRENT_TOOL_ONLY_PREF: &str = "ui.toolPresetsCurrentToolOnly";
+
+/// Current Tool Only 를 환경설정에 저장한다: 화면 상태(`PresetUi`)는 디스크에 남지 않는다.
+fn persist_current_tool_only(app: &mut PhotocraftApp) {
+    let on = app.ui.presets_ui.current_tool_only;
+    app.session.prefs.edit(|p| {
+        p.dialogs.insert(CURRENT_TOOL_ONLY_PREF.into(), json!(on));
+    });
+}
+
+/// 저장된 Current Tool Only 를 되살린다. 저장된 적이 없으면 기본값(꺼짐).
+pub(crate) fn restore_current_tool_only(app: &mut PhotocraftApp) {
+    if let Some(on) = app.session.prefs().dialogs.get(CURRENT_TOOL_ONLY_PREF).and_then(Value::as_bool) {
+        app.ui.presets_ui.current_tool_only = on;
+    }
+}
+
 impl PresetUi {
     /// `panel` 의 검색어가 있는가.
     pub(crate) fn searching(&self, panel: &str) -> bool {

@@ -537,6 +537,74 @@ fn the_next_shape_and_pen_path_take_the_selected_shapes_appearance() {
     }
 }
 
+/// 셰이프를 선택했다가 픽셀 레이어로 옮겨도(재시작해도) 다음 닫힌 펜 패스는 그 셰이프의 모양을 따른다.
+/// 열린 패스는 기억하지 않고, 그 뒤 옵션 바에서 고른 값은 덮지 않는다.
+#[test]
+fn the_last_selected_shapes_appearance_outlives_its_selection() {
+    let mut app = app("rgb", 8);
+    let pixels = app.session.active().unwrap().active_layer;
+    app.ui.tool_options.vector_mode = "shape".into();
+    app.ui.tool_options.shape_fill = false;
+    app.ui.tool_options.stroke_width = 18.0;
+    let (red, blue) = ([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]);
+    app.run("shape.create", json!({"kind": "rect", "rect": [10, 10, 30, 30], "fill": red, "stroke": {"color": blue, "width": 5.0}})).unwrap();
+    let want = (shape(&app).fill.clone(), shape(&app).stroke.clone());
+    let colors = (app.session.tools.foreground, app.session.tools.background);
+    remember_appearance(&mut app);
+    assert_eq!((app.session.tools.foreground, app.session.tools.background), colors, "the swatches stay");
+    let draw = |app: &mut PhotocraftApp, closed: bool| {
+        app.session.set_active_layer(pixels);
+        remember_appearance(app);
+        let knots = vec![[[20.0, 60.0]; 3], [[80.0, 60.0]; 3], [[50.0, 90.0]; 3]];
+        app.ui.pen = Some(PenPath { knots, owner: super::capture_pen_owner(app), ..Default::default() });
+        assert!(pen_commit(app, closed));
+        let got = (shape(app).fill.clone(), shape(app).stroke.clone());
+        remember_appearance(app);
+        got
+    };
+    assert_eq!(draw(&mut app, true), want);
+    assert!(draw(&mut app, false).0.is_none(), "an open path has no fill");
+    assert_eq!(draw(&mut app, true), want, "the open path wasn't remembered");
+    // 열린 패스가 선택된 채 바로 그린 닫힌 패스·셰이프·미리보기도 아웃라인만 남지 않는다.
+    let draw_next = |app: &mut PhotocraftApp, closed: bool| {
+        let knots = vec![[[20.0, 60.0]; 3], [[80.0, 60.0]; 3], [[50.0, 90.0]; 3]];
+        app.ui.pen = Some(PenPath { knots, owner: super::capture_pen_owner(app), ..Default::default() });
+        assert!(pen_commit(app, closed));
+        (shape(app).fill.clone(), shape(app).stroke.clone())
+    };
+    assert!(draw(&mut app, false).0.is_none());
+    assert!(draw_next(&mut app, false).0.is_none(), "open after open");
+    let preview = shape_preview(&app, Tool::Rectangle, [50.0, 10.0], [90.0, 40.0], Modifiers::NONE).unwrap();
+    assert_eq!((preview.fill, preview.stroke), want);
+    assert_eq!(draw_next(&mut app, true), want, "closed right after open");
+    // 붓 색(전경색)을 바꿔도 셰이프 색은 마지막 셰이프를 따른다.
+    app.run("tools.setColors", json!({"foreground": red})).unwrap();
+    remember_appearance(&mut app);
+    app.session.set_active_layer(pixels);
+    app.run("tools.setColors", json!({"foreground": [0.0, 1.0, 0.0, 1.0]})).unwrap();
+    assert_eq!(draw(&mut app, true), want, "not the new foreground");
+    // 도구 값을 바꾼 뒤 같은 셰이프를 다시 선택하면 다시 기억한다.
+    let last = app.session.active().unwrap().active_layer;
+    app.session.set_active_layer(pixels);
+    remember_appearance(&mut app);
+    set_tool_paint(&mut app, false, PaintChange::None).unwrap();
+    assert!(draw(&mut app, true).0.is_none(), "the options bar's choice is used");
+    app.session.set_active_layer(last);
+    remember_appearance(&mut app);
+    assert_eq!(draw(&mut app, true), want, "selected again");
+    // 저장된 환경설정으로 다시 시작한 앱도 같은 값을 갖는다.
+    crate::tool_memory::persist(&mut app, &egui::Context::default());
+    let mut session = photocraft_engine::Session::new();
+    session.load_prefs_json(&app.session.prefs_to_json()).unwrap();
+    let restarted = PhotocraftApp::new(session, Default::default());
+    assert_eq!(restarted.ui.tool_options.shape_fill_gradient, want.0);
+    assert!(restarted.ui.tool_options.shape_fill);
+    // 셰이프가 선택된 채 옵션 바에서 바꾼 값은 다음 프레임에 되돌아가지 않는다.
+    set_tool_paint(&mut app, false, PaintChange::None).unwrap();
+    remember_appearance(&mut app);
+    assert!(!app.ui.tool_options.shape_fill);
+}
+
 #[test]
 fn selected_shape_style_is_available_when_absent_and_dismissal_does_not_enable_it() {
     let mut app = app("rgb", 8);

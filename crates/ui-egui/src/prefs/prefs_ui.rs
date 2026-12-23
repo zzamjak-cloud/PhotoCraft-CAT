@@ -54,6 +54,8 @@ pub struct Runtime {
     show_rulers: Option<bool>,
     /// Tool options as last remembered in the preferences (see `tool_memory`).
     pub(crate) tool_options: Option<crate::state::ToolOptions>,
+    /// 도구 값으로 기억한 마지막 셰이프 (`vector_ui::remember_appearance`).
+    pub(crate) seen_shape: Option<crate::vector_ui::SeenShape>,
     pub(crate) selected_tool: Option<crate::state::Tool>,
     pub(crate) tool_colors: Option<[[[f32; 4]; 2]; 2]>,
     pub(crate) tool_cmyk_picks: crate::tool_memory::CmykPicks,
